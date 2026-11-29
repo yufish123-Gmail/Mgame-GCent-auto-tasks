@@ -17,6 +17,11 @@ GAME = "com.meituan.android.mgc.container.MGCGameActivity"
 MAIN = "com.meituan.android.pt.homepage.activity.MainActivity"
 AD_WEB = "com.sankuai.waimai.business.knb.WMMultiWebViewActivity"
 AD_SCREEN = "com.sigmob.sdk.base.common.PortraitAdActivity"
+AD_TAKEOUT = "com.sankuai.waimai.business.knb.TakeoutKNBWebActivity"
+AD_MINIAPP = "com.meituan.msc.modules.container.MSCActivity"
+WEB_AD_PAGES = {AD_WEB, AD_TAKEOUT}
+AD_LANDINGS = WEB_AD_PAGES | {AD_SCREEN, AD_MINIAPP}
+VERIFICATION = "com.meituan.android.yoda.activity.YodaRouterTransparentActivity"
 HEADERS = {"recommend": "好游推荐", "editor": "小编精选", "hot": "热门内容"}
 SECTION_SECONDS = {"recommend": 60, "editor": 80, "hot": 120}
 ROOT = Path(__file__).resolve().parent
@@ -46,6 +51,10 @@ class GameTransitionError(RuntimeError):
     pass
 
 
+class VerificationRequired(RuntimeError):
+    pass
+
+
 @dataclass
 class Card:
     name: str
@@ -69,7 +78,10 @@ class Page:
         web = next((n for n in tree.iter() if n.get("class") == "android.webkit.WebView"), None)
         if web is None:
             raise RuntimeError("未识别游戏中心 WebView")
-        self.bottom = min((box(parent[texts[s]])[1] for s in ("去桌面", "领VIP福利", "赚钱")
+        bottom_labels = {"去桌面", "领VIP福利", "赚钱"}
+        if any("添加桌面入口" in text or "回到乐园不迷路" in text for text in texts):
+            bottom_labels.add("去安装")
+        self.bottom = min((box(parent[texts[s]])[1] for s in bottom_labels
                            if s in texts and box(parent[texts[s]])[1] > self.top), default=box(web)[3])
         self.cards = {}
         self.anchors = {}
@@ -163,7 +175,10 @@ class Phone:
         if not m:
             return "", ""
         pkg, cls = m.groups()
-        return pkg, pkg + cls if cls.startswith(".") else cls
+        current = pkg, pkg + cls if cls.startswith(".") else cls
+        if getattr(self, "log", None) is not None and current == (PKG, VERIFICATION):
+            raise VerificationRequired("美团要求身份核实，请在手机上完成验证并回到游戏中心")
+        return current
 
     def tree(self, compressed=False, attempts=3):
         flags = ["--compressed"] if compressed else []
@@ -183,13 +198,32 @@ class Phone:
     def screenshot(self):
         return subprocess.check_output(self.args + ["exec-out", "screencap", "-p"], timeout=12)
 
-    def page(self):
+    def page(self, *, check_shortcut=False):
         dismissed = False
+        shortcut_layers = set()
         for attempt in range(4):
             if self.activity() != (PKG, CENTER):
                 raise RuntimeError("请打开美团游戏中心首页")
             tree = self.tree()
             labels = {label(node) for node in tree.iter() if center_of(box(node))}
+            compact_labels = {re.sub(r"\s+", "", value) for value in labels}
+            shortcut_hint = ("已尝试添加到桌面" in compact_labels
+                             or {"立即添加", "找到桌面快捷方式并打开"} <= compact_labels)
+            if check_shortcut or shortcut_hint:
+                prompt = shortcut_overlay(self)
+                check_shortcut = False
+                if prompt:
+                    title, point = prompt
+                    if self.log is None or title in shortcut_layers:
+                        raise RuntimeError(f"{title}遮挡游戏中心，请关闭弹窗后继续")
+                    self.input(CENTER, "tap", *point)
+                    self.log("center_shortcut_closed", title=title)
+                    shortcut_layers.add(title)
+                    check_shortcut = True
+                    time.sleep(.5)
+                    continue
+                if shortcut_hint:
+                    raise RuntimeError("快捷方式提示遮挡游戏中心，未能核对关闭按钮")
             if {"桌面入口提示", "立即领"} <= labels:
                 buttons = [point for node in tree.iter() if label(node) == "不需要"
                            and (point := center_of(box(node)))]
@@ -251,14 +285,14 @@ def wait_game(phone):
         pkg, act = phone.activity()
         if pkg == PKG and is_game(act):
             return act
-        if pkg == PKG and (is_interstitial(act) or act in (AD_WEB, AD_SCREEN)):
+        if pkg == PKG and (is_interstitial(act) or act in AD_LANDINGS):
             if not close_interstitial(phone, (pkg, act), phone.log):
                 break
         time.sleep(.65)
     raise GameTransitionError("未确认小游戏已在前台，未开始计时")
 
 
-def visual_button(phone, filename, region, raw=None):
+def visual_button(phone, filename, region, raw=None, *, offset=None):
     import cv2
     import numpy as np
     raw = phone.screenshot() if raw is None else raw
@@ -272,7 +306,20 @@ def visual_button(phone, filename, region, raw=None):
     scores = cv2.matchTemplate(small[top:bottom, left:right], template, cv2.TM_CCOEFF_NORMED)
     _, score, _, (x, y) = cv2.minMaxLoc(scores)
     if score >= .92:
-        return round((left+x+template.shape[1]/2)*width/432), round((top+y+template.shape[0]/2)*height/960)
+        dx, dy = offset if offset else (template.shape[1]/2, template.shape[0]/2)
+        return round((left+x+dx)*width/432), round((top+y+dy)*height/960)
+    return None
+
+
+def shortcut_overlay(phone):
+    raw = phone.screenshot()
+    point = visual_button(phone, "shortcut_result_header.png", (105, 326, 400, 410), raw, offset=(230, 17))
+    if point:
+        return "已尝试添加到桌面", point
+    if visual_button(phone, "shortcut_add_label.png", (132, 840, 300, 925), raw):
+        point = visual_button(phone, "shortcut_sheet_close.png", (370, 413, 432, 485), raw)
+        if point:
+            return "快捷方式添加指引", point
     return None
 
 
@@ -356,7 +403,7 @@ def return_to_center(phone, act):
 
 def close_interstitial(phone, current, log=None):
     pkg, activity = current
-    if pkg == PKG and activity in (AD_WEB, AD_SCREEN):
+    if pkg == PKG and activity in AD_LANDINGS:
         return back_from_ad_web(phone, log, activity)
     if pkg != PKG or not is_interstitial(activity):
         return False
@@ -444,7 +491,7 @@ def back_from_ad_web(phone, log=None, landing=AD_WEB):
         time.sleep(.8)
         foreground = phone.activity()
         if foreground == current:
-            if landing != AD_WEB:
+            if landing not in WEB_AD_PAGES:
                 return False
             try:
                 tree = phone.tree(compressed=True, attempts=1)
@@ -461,7 +508,7 @@ def back_from_ad_web(phone, log=None, landing=AD_WEB):
             targets = buttons.get("关闭按钮", buttons.get("返回按钮", []))
             if len(targets) != 1:
                 return False
-            phone.input(AD_WEB, "tap", *targets[0])
+            phone.input(landing, "tap", *targets[0])
             if log:
                 log("ad_web_toolbar_tapped", control="关闭按钮" if "关闭按钮" in buttons else "返回按钮")
             time.sleep(.8)
@@ -561,7 +608,7 @@ def play_seconds(phone, act, duration, log, timing=None):
             remaining -= now - previous
         else:
             foreground = current
-            if (current[0] == PKG and (is_interstitial(current[1]) or current[1] in (AD_WEB, AD_SCREEN))
+            if (current[0] == PKG and (is_interstitial(current[1]) or current[1] in AD_LANDINGS)
                     and time.monotonic() < deadline):
                 ad_started = time.monotonic()
                 try:
@@ -582,7 +629,7 @@ def play_seconds(phone, act, duration, log, timing=None):
                 log("game_returned_early", activity=foreground[1], remaining=round(remaining, 1))
                 return
             ad_pending = foreground[0] == PKG and (is_interstitial(foreground[1])
-                                                   or foreground[1] in (AD_WEB, AD_SCREEN))
+                                                   or foreground[1] in AD_LANDINGS)
             if (foreground[0] and foreground[0] != PKG and restored < 2
                     and time.monotonic() < deadline and restore_game_task(phone, act)):
                 restored += 1
@@ -598,10 +645,10 @@ def play_seconds(phone, act, duration, log, timing=None):
 
 def prepare_center(phone, log):
     pkg, current = phone.activity()
-    if pkg == PKG and current in (AD_WEB, AD_SCREEN) and back_from_ad_web(phone, log, current):
+    if pkg == PKG and current in AD_LANDINGS and back_from_ad_web(phone, log, current):
         pkg, current = phone.activity()
     if (pkg, current) == (PKG, CENTER):
-        return phone.page()
+        return phone.page(check_shortcut=True)
     if pkg != PKG or not (is_game(current) or is_interstitial(current)):
         raise RuntimeError(f"请打开游戏中心首页，当前前台为 {pkg}/{current}")
     # Hist entries list each Android task from its foreground activity down.
@@ -616,7 +663,7 @@ def prepare_center(phone, log):
                 and chain[game_index + 1] == (PKG, CENTER)):
             log("recover_to_center", activity=current)
             return_to_center(phone, chain[game_index][1])
-            return phone.page()
+            return phone.page(check_shortcut=True)
     raise RuntimeError("未识别到同一任务栈中的游戏中心入口，请回到游戏中心首页")
 
 
@@ -669,6 +716,28 @@ def badge_result(phone, key, original, anchor=None, initial_page=None):
     return evidence, page
 
 
+def badge_free_names(page, key):
+    cards = page.cards[key]
+    return {card.name for card in cards} - {card.name for card in cards if card.coins}
+
+
+def recheck_visible_pending(phone, page, key, unresolved, reopened, log):
+    if not unresolved:
+        return page
+    candidates = badge_free_names(page, key) & unresolved.keys()
+    if not reopened:
+        visible = {card.name for card in page.cards[key] if page.point(card, phone.width)}
+        candidates.intersection_update(visible)
+    if not candidates:
+        return page
+    time.sleep(.6)
+    page = phone.page()
+    for name in sorted(candidates & badge_free_names(page, key)):
+        del unresolved[name]
+        log("confirmed", section=key, game=name, evidence="later_badge_removed", badge_removed=True)
+    return page
+
+
 def hot_viewport(phone, page):
     return tuple((c.name, c.area) for c in page.cards["hot"] if page.point(c, phone.width))
 
@@ -698,12 +767,11 @@ def recheck_pending(phone, pending, log):
             for scrolls in range(41):
                 still_marked.update(c.name for c in page.cards[key] if c.coins)
                 # A vanished card in the paginated grid needs matching snapshots.
-                candidates = [c for c in page.cards[key] if c.name in names and not c.coins]
+                candidates = badge_free_names(page, key) & names
                 if candidates:
                     time.sleep(.6)
                     page = phone.page()
-                    clear = {c.name for c in page.cards[key] if not c.coins}
-                    names.difference_update(c.name for c in candidates if c.name in clear)
+                    names.difference_update(candidates & badge_free_names(page, key))
                     still_marked.update(c.name for c in page.cards[key] if c.coins)
                 if not names or still_marked:
                     break
@@ -775,15 +843,7 @@ def run(args, log, *, phone=None, diagnostic=None):
         while True:
             page = next_page if next_page is not None else phone.page()
             next_page = None
-            for seen in page.cards[key]:
-                if (seen.name in unresolved and not seen.coins
-                        and (reopened or page.point(seen, phone.width))):
-                    evidence, updated_page = badge_result(phone, key, seen, initial_page=page)
-                    page = updated_page
-                    if evidence == "badge_removed":
-                        del unresolved[seen.name]
-                        log("confirmed", section=key, game=seen.name, evidence="later_badge_removed",
-                            badge_removed=True)
+            page = recheck_visible_pending(phone, page, key, unresolved, reopened, log)
             section_seconds.update(page.section_seconds)
             eligible = [c for c in page.cards[key] if c.coins]
             for c in eligible:

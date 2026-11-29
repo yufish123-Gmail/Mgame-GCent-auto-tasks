@@ -43,6 +43,71 @@ def home_tree():
 
 
 class GameCenterTests(unittest.TestCase):
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.activity_history")
+    def test_takeout_and_miniapp_ads_return_only_from_expected_game_stack(self, history, _sleep):
+        ad = "com.windmill.sdk.widget.InterstitialView_4012003"
+        for landing in (g.AD_TAKEOUT, g.AD_MINIAPP):
+            with self.subTest(landing=landing):
+                phone = Mock()
+                current = g.PKG, landing
+                history.return_value = [(g.PKG, activity, "7") for activity in (landing, ad, g.GAME, g.MAIN)]
+                self.assertFalse(g.close_interstitial(phone, current))
+                phone.input.assert_not_called()
+                history.return_value[-1] = (g.PKG, g.CENTER, "7")
+                phone.activity.return_value = (g.PKG, ad)
+                self.assertTrue(g.close_interstitial(phone, current))
+                phone.input.assert_called_once_with(landing, "keyevent", "KEYCODE_BACK")
+
+    def test_shortcut_install_banner_excludes_overlapped_card_button(self):
+        tree = home_tree()
+        next(n for n in tree.iter() if g.label(n) == "去玩").set("bounds", "[340,2140][520,2200]")
+        web = next(n for n in tree.iter() if n.get("class") == "android.webkit.WebView")
+        banner = node(web, bounds="[35,2113][1045,2216]")
+        node(banner, "添加桌面入口，回到乐园不迷路")
+        node(banner, "去安装")
+        page = g.Page(tree)
+        self.assertEqual(page.bottom, 2113)
+        self.assertIsNone(page.point(page.cards["recommend"][0], 1080))
+
+    def test_verification_activity_stops_execution_before_sending_input(self):
+        phone = object.__new__(g.Phone)
+        phone.log = Mock()
+        phone.call = Mock(return_value=f"topResumedActivity=ActivityRecord{{abc u0 {g.PKG}/{g.VERIFICATION} t27}}")
+        with self.assertRaises(g.VerificationRequired):
+            phone.input(g.CENTER, "tap", 500, 600)
+        phone.call.assert_called_once_with("shell", "dumpsys", "activity", "activities")
+
+    @patch("gcenter.shortcut_overlay")
+    @patch("gcenter.time.sleep")
+    def test_shortcut_prompt_closes_both_layers_before_returning_cards(self, _sleep, overlay):
+        phone = object.__new__(g.Phone)
+        phone.log = Mock()
+        phone.activity = Mock(return_value=(g.PKG, g.CENTER))
+        phone.input = Mock()
+        phone.tree = Mock(return_value=home_tree())
+        overlay.side_effect = [("已尝试添加到桌面", (906, 928)), ("快捷方式添加指引", (1009, 1124)), None]
+        self.assertIsInstance(phone.page(check_shortcut=True), g.Page)
+        self.assertEqual([call.args for call in phone.input.call_args_list],
+                         [(g.CENTER, "tap", 906, 928), (g.CENTER, "tap", 1009, 1124)])
+        self.assertEqual(phone.tree.call_count, 3)
+
+    @patch("gcenter.time.sleep")
+    def test_late_badge_recheck_shares_one_fresh_page_and_keeps_ambiguous_names(self, _sleep):
+        def page(names):
+            return SimpleNamespace(cards={"recommend": [SimpleNamespace(name=name, coins=coins) for name, coins in names]})
+
+        first = page([("寻道大千", 0), ("捕鱼游戏王", 0), ("手心斗地主", 0), ("仍有标识", 0), ("消失", 0)])
+        second = page([("寻道大千", 0), ("捕鱼游戏王", 0), ("手心斗地主", 0), ("仍有标识", 0), ("仍有标识", 10)])
+        unresolved = dict.fromkeys((card.name for card in first.cards["recommend"]), "still_marked")
+        phone = Mock()
+        phone.page.return_value = second
+        log = Mock()
+        self.assertIs(g.recheck_visible_pending(phone, first, "recommend", unresolved, True, log), second)
+        phone.page.assert_called_once_with()
+        self.assertEqual(set(unresolved), {"仍有标识", "消失"})
+        self.assertEqual({call.kwargs["game"] for call in log.call_args_list}, {"寻道大千", "捕鱼游戏王", "手心斗地主"})
+
     def test_completed_heading_keeps_badge_and_collapsed_editor_replacement(self):
         page = g.Page(home_tree())
         hot, = page.cards["hot"]
