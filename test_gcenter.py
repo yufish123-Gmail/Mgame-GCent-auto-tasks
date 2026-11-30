@@ -1,4 +1,5 @@
 """Regression cases reconstructed from device runs."""
+import json
 import subprocess
 import tempfile
 import unittest
@@ -126,6 +127,52 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(phone.tree().tag, "hierarchy")
         self.assertEqual(phone.call.call_count, 3)
 
+    @patch("gcenter.subprocess.run")
+    def test_disconnected_adb_stops_tree_read_without_retry(self, adb_run):
+        phone = object.__new__(g.Phone)
+        phone.args = ["adb", "-s", "test-device"]
+        adb_run.return_value = subprocess.CompletedProcess(
+            phone.args, 1, stdout=b"", stderr=b"adb.EXE: device 'test-device' not found"
+        )
+
+        with self.assertRaisesRegex(g.AdbDeviceUnavailable, "重新连接并解锁手机"):
+            phone.tree()
+        adb_run.assert_called_once_with(
+            phone.args + ["exec-out", "uiautomator", "dump", "/dev/tty"],
+            capture_output=True, timeout=22,
+        )
+
+    def test_disconnect_records_last_round_without_attempting_screenshot(self):
+        phone = Mock()
+
+        def disconnect(_args, log, **_kwargs):
+            log("section_started", section="editor")
+            log("open", section="editor", game="向方块开炮")
+            log("foreground_timer")
+            raise g.AdbDeviceUnavailable("设备已断开")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with (
+                patch("gcenter.ROOT", root),
+                patch("gcenter.Phone", return_value=phone),
+                patch("gcenter.run", side_effect=disconnect),
+                patch("sys.argv", ["gcenter.py", "--execute"]),
+                patch.dict("sys.modules", msvcrt=SimpleNamespace(locking=Mock(), LK_NBLCK=1)),
+                patch("builtins.print"),
+            ):
+                self.assertEqual(g.main(), 2)
+            logfile, = (root / "runs").glob("*.jsonl")
+            stopped, screenshot = map(json.loads, logfile.read_text(encoding="utf-8").splitlines()[-2:])
+
+        self.assertEqual(stopped["event"], "stopped")
+        self.assertEqual(stopped["cause"], "adb_unavailable")
+        self.assertEqual(stopped["last_event"], "foreground_timer")
+        self.assertEqual(stopped["section"], "editor")
+        self.assertEqual(stopped["game"], "向方块开炮")
+        self.assertEqual(screenshot["event"], "screenshot_unavailable")
+        phone.screenshot.assert_not_called()
+
     @patch("gcenter.time.sleep")
     def test_desktop_prompt_dismisses_only_in_execute_mode(self, _sleep):
         phone = object.__new__(g.Phone)
@@ -222,6 +269,42 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(elapsed[0], 26)
         self.assertEqual(timing["ad_recovery_seconds"], 20)
         log.assert_called_once_with("ad_closed", remaining=2, handling_seconds=20)
+
+    def test_foreground_sampling_keeps_time_spent_checking_awake_between_game_samples(self):
+        elapsed = 0.0
+        samples = []
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def activity():
+            samples.append(elapsed)
+            return g.PKG, g.GAME
+
+        def awake():
+            advance(.25)
+            return True
+
+        phone = Mock()
+        phone.activity.side_effect = activity
+        phone.awake.side_effect = awake
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+        with patch("gcenter.time", clock):
+            g.play_seconds(phone, g.GAME, 5, Mock())
+        self.assertEqual(samples, [2, 4.25, 5.25])
+        self.assertEqual(elapsed, 5.5)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.return_to_center")
+    def test_refresh_checks_for_shortcut_overlay_when_reopening_center(self, return_to_center, _sleep):
+        phone = Mock()
+        phone.activity.return_value = g.PKG, g.MAIN
+
+        self.assertIs(g.refresh_center(phone), phone.page.return_value)
+        phone.input.assert_called_once_with(g.CENTER, "keyevent", "KEYCODE_BACK")
+        return_to_center.assert_called_once_with(phone, g.GAME)
+        phone.page.assert_called_once_with(check_shortcut=True)
 
     @patch("gcenter.time.sleep")
     def test_ad_closing_in_place_needs_no_task_history(self, _sleep):

@@ -55,6 +55,10 @@ class VerificationRequired(RuntimeError):
     pass
 
 
+class AdbDeviceUnavailable(ConnectionError):
+    pass
+
+
 @dataclass
 class Card:
     name: str
@@ -164,10 +168,19 @@ class Phone:
         self.width, self.height = map(int, size[-1])
 
     def call(self, *args):
-        proc = subprocess.run(self.args + list(map(str, args)), capture_output=True, timeout=22)
+        return self._run_adb(*args, timeout=22).decode("utf-8", errors="replace")
+
+    def _run_adb(self, *args, timeout):
+        proc = subprocess.run(self.args + list(map(str, args)), capture_output=True, timeout=timeout)
         if proc.returncode:
-            raise RuntimeError(proc.stderr.decode(errors="replace").strip())
-        return proc.stdout.decode("utf-8", errors="replace")
+            error = proc.stderr.decode("utf-8", errors="replace").strip()
+            if re.search(r"\b(?:no devices/emulators found|device (?:'[^']+' )?(?:not found|offline|unauthorized))\b",
+                         error):
+                raise AdbDeviceUnavailable(
+                    f"ADB 设备不可用，请重新连接并解锁手机，确认 adb devices 显示 device 后重新运行 ({error})"
+                )
+            raise RuntimeError(error)
+        return proc.stdout
 
     def activity(self):
         s = self.call("shell", "dumpsys", "activity", "activities")
@@ -196,7 +209,7 @@ class Phone:
         raise RuntimeError(f"尝试 {attempts} 次后仍未读取完整界面树 ({reason})")
 
     def screenshot(self):
-        return subprocess.check_output(self.args + ["exec-out", "screencap", "-p"], timeout=12)
+        return self._run_adb("exec-out", "screencap", "-p", timeout=12)
 
     def page(self, *, check_shortcut=False):
         dismissed = False
@@ -606,6 +619,7 @@ def play_seconds(phone, act, duration, log, timing=None):
             raise RuntimeError("屏幕已休眠，请解锁手机后重新读取任务")
         if current == (PKG, act):
             remaining -= now - previous
+            previous = now
         else:
             foreground = current
             if (current[0] == PKG and (is_interstitial(current[1]) or current[1] in AD_LANDINGS)
@@ -640,7 +654,7 @@ def play_seconds(phone, act, duration, log, timing=None):
                 raise GameTransitionError(f"游戏离开前台，本轮计时中止 {foreground}")
             if ad_pending and (foreground == current or time.monotonic() >= deadline):
                 raise GameTransitionError(f"未能关闭插屏 {foreground}")
-        previous = time.monotonic()
+            previous = time.monotonic()
 
 
 def prepare_center(phone, log):
@@ -687,7 +701,7 @@ def refresh_center(phone):
         foreground = phone.activity()
         if foreground == (PKG, MAIN):
             return_to_center(phone, GAME)
-            return phone.page()
+            return phone.page(check_shortcut=True)
         if foreground != (PKG, CENTER):
             raise ForegroundChanged(f"刷新游戏中心时前台发生变化 {foreground}")
     return None
@@ -979,7 +993,7 @@ def save_diagnostic(phone, logfile, state, index, log):
         if not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("ADB 没有返回有效 PNG")
         path.write_bytes(png)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         log("screenshot_unavailable", state=state, reason=str(exc))
     else:
         log("screenshot", state=state, file=path.name)
@@ -1030,6 +1044,17 @@ def main():
         diagnostics += 1
         save_diagnostic(phone, logfile, state, diagnostics, log)
 
+    def report_stop(exc, phone=None):
+        if isinstance(exc, AdbDeviceUnavailable):
+            log("stopped", reason=str(exc), cause="adb_unavailable")
+            if args.execute:
+                log("screenshot_unavailable", state="stopped", reason="ADB 设备不可用")
+        else:
+            log("stopped", reason=str(exc))
+            if phone is not None:
+                diagnose(phone, "stopped")
+        return 2
+
     try:
         if args.execute:
             import msvcrt
@@ -1043,14 +1068,11 @@ def main():
                 try:
                     run(args, log, phone=phone, diagnostic=diagnose)
                 except errors as exc:
-                    log("stopped", reason=str(exc))
-                    diagnose(phone, "stopped")
-                    return 2
+                    return report_stop(exc, phone)
         else:
             run(args, log)
     except errors as exc:
-        log("stopped", reason=str(exc))
-        return 2
+        return report_stop(exc)
     return 0
 
 
