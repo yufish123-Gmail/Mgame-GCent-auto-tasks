@@ -17,8 +17,10 @@ GAME = "com.meituan.android.mgc.container.MGCGameActivity"
 MAIN = "com.meituan.android.pt.homepage.activity.MainActivity"
 AD_WEB = "com.sankuai.waimai.business.knb.WMMultiWebViewActivity"
 AD_SCREEN = "com.sigmob.sdk.base.common.PortraitAdActivity"
+SIGMOB_TRANSPARENT = "com.sigmob.sdk.base.common.PortraitTransparentAdActivity"
 AD_TAKEOUT = "com.sankuai.waimai.business.knb.TakeoutKNBWebActivity"
 AD_MINIAPP = "com.meituan.msc.modules.container.MSCActivity"
+TAOBAO_AD = ("com.taobao.taobao", "com.taobao.themis.container.app.TMSActivity")
 WEB_AD_PAGES = {AD_WEB, AD_TAKEOUT}
 AD_LANDINGS = WEB_AD_PAGES | {AD_SCREEN, AD_MINIAPP}
 VERIFICATION = "com.meituan.android.yoda.activity.YodaRouterTransparentActivity"
@@ -290,7 +292,7 @@ def is_game(activity):
 
 def is_interstitial(activity):
     return (re.fullmatch(r"com\.windmill\.sdk\.widget\.InterstitialView_\d+", activity) is not None
-            or activity == "com.sigmob.sdk.base.common.PortraitTransparentAdActivity")
+            or activity == SIGMOB_TRANSPARENT)
 
 
 def wait_game(phone):
@@ -358,7 +360,7 @@ def return_to_center(phone, act):
             if chain[:2] == [current, (PKG, CENTER)]:
                 act = current[1]
         if current != (PKG, act):
-            if close_interstitial(phone, current):
+            if close_interstitial(phone, current, phone.log):
                 continue
             break
         if attempt == 0:
@@ -414,6 +416,28 @@ def return_to_center(phone, act):
         raise GameTransitionError("游戏退出后未回到游戏中心")
 
 
+def sigmob_card_close(tree):
+    areas = [n for n in tree.iter() if n.get("package") == PKG and n.get("resource-id") == "ad_area"]
+    if len(areas) != 1 or len(areas[0]) != 3 or not any(
+            n.get("package") == PKG and label(n) == "广告" for n in tree.iter()):
+        return None
+    feedback, close, _ = areas[0]
+    if (label(feedback) != "反馈" or label(close)
+            or any(n.get("package") != PKG or n.get("class") != "android.widget.TextView"
+                   for n in (feedback, close))):
+        return None
+    feedback_bounds, bounds, area = map(box, (feedback, close, areas[0]))
+    if not all(len(rect) == 4 for rect in (feedback_bounds, bounds, area)):
+        return None
+    x, y, right, bottom = bounds
+    same_row = feedback_bounds[1::2] == (y, bottom)
+    inside_header = (area[0] <= feedback_bounds[0] < feedback_bounds[2] < x < right <= area[2]
+                     and area[1] <= y < bottom <= area[3])
+    if same_row and inside_header and abs((right-x) - (bottom-y)) <= 2:
+        return center_of(bounds)
+    return None
+
+
 def close_interstitial(phone, current, log=None):
     pkg, activity = current
     if pkg == PKG and activity in AD_LANDINGS:
@@ -443,7 +467,7 @@ def close_interstitial(phone, current, log=None):
                 return False
             time.sleep(.7)
             continue
-        point = None
+        point = card_close = None
         try:
             tree = phone.tree(compressed=True, attempts=1)
         except (RuntimeError, subprocess.TimeoutExpired):
@@ -455,18 +479,21 @@ def close_interstitial(phone, current, log=None):
             if len(close) == 1 and (close[0].get("resource-id", "").endswith("/tobid_interstitial_skip_text")
                                     or any(label(n) == "广告" for n in tree.iter())):
                 point = center_of(box(close[0]))
+            if point is None and activity == SIGMOB_TRANSPARENT:
+                point = card_close = sigmob_card_close(tree)
             if point is None and "InterstitialView_" in activity and phone.activity() == current:
                 labels = {label(n) for n in tree.iter() if n.get("package") == PKG and center_of(box(n))}
                 if {"应用大小", "立即下载", "隐私政策"} <= labels:
                     point = visual_button(phone, "windmill_download_close.png", (360, 140, 432, 375))
-        if (point is None and activity == "com.sigmob.sdk.base.common.PortraitTransparentAdActivity"
-                and phone.activity() == current):
+        if point is None and activity == SIGMOB_TRANSPARENT and phone.activity() == current:
             point = visual_button(phone, "sigmob_close.png", (385, 48, 431, 108))
-        if point is not None and phone.activity() == current:
+        if point is not None:
             try:
                 phone.input(activity, "tap", *point)
             except ForegroundChanged:
                 continue
+            if card_close and log:
+                log("ad_card_close_tapped", activity=activity)
             # Some ads briefly keep the same activity before opening the browser.
             for _ in range(6):
                 time.sleep(.5)
@@ -657,8 +684,27 @@ def play_seconds(phone, act, duration, log, timing=None):
             previous = time.monotonic()
 
 
+def restore_taobao_ad_task(phone, log):
+    chains = {}
+    for owner, activity, task in activity_history(phone):
+        chains.setdefault(task, []).append((owner, activity))
+    matches = [task for task, chain in chains.items()
+               if len(chain) >= 3 and chain[2] == (PKG, CENTER)
+               and chain[0][0] == PKG and is_interstitial(chain[0][1])
+               and chain[1][0] == PKG and is_game(chain[1][1])]
+    if len(matches) != 1 or phone.activity() != TAOBAO_AD:
+        return False
+    task, = matches
+    phone.call("shell", "am", "task", "focus", task)
+    time.sleep(.8)
+    log("resume_from_taobao_ad", activity=chains[task][0][1])
+    return True
+
+
 def prepare_center(phone, log):
     pkg, current = phone.activity()
+    if (pkg, current) == TAOBAO_AD and restore_taobao_ad_task(phone, log):
+        pkg, current = phone.activity()
     if pkg == PKG and current in AD_LANDINGS and back_from_ad_web(phone, log, current):
         pkg, current = phone.activity()
     if (pkg, current) == (PKG, CENTER):
@@ -1024,7 +1070,7 @@ def main():
             context["game"] = fields["game"]
         evidence_events = ("screenshot", "screenshot_unavailable")
         if event in ("foreground_timer", "desktop_timer", "desktop_timer_finished", "desktop_timer_fallback",
-                     "ad_closed", "ad_redirect_recovered", "ad_web_closed", "game_task_restored",
+                     "ad_closed", "ad_card_close_tapped", "ad_redirect_recovered", "ad_web_closed", "game_task_restored",
                      "game_returned_early", "game_update_dismissed", "ad_web_toolbar_tapped", *evidence_events):
             fields.update({k: v for k, v in context.items() if k in ("section", "game")})
         if event == "stopped":

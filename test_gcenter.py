@@ -247,6 +247,32 @@ class GameCenterTests(unittest.TestCase):
         self.assertIs(g.prepare_center(phone, Mock()), phone.page.return_value)
         back.assert_called_once_with(phone, g.GAME)
 
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.return_to_center")
+    @patch("gcenter.activity_history")
+    def test_resume_from_taobao_requires_unique_interstitial_game_center_stack(self, history, back, _sleep):
+        phone = Mock()
+        log = Mock()
+        ad = "com.sigmob.sdk.base.common.PortraitTransparentAdActivity"
+        chain = [(g.PKG, activity, "299") for activity in (ad, g.GAME, g.CENTER)]
+        other_chain = [(owner, activity, "301") for owner, activity, _ in chain]
+        phone.activity.return_value = g.TAOBAO_AD
+        for incomplete in (chain[:2], chain + other_chain):
+            with self.subTest(history=incomplete):
+                history.return_value = incomplete
+                with self.assertRaisesRegex(RuntimeError, "请打开游戏中心首页"):
+                    g.prepare_center(phone, log)
+        phone.call.assert_not_called()
+        back.assert_not_called()
+
+        history.return_value = chain
+        phone.activity.side_effect = [g.TAOBAO_AD, g.TAOBAO_AD, (g.PKG, ad)]
+        self.assertIs(g.prepare_center(phone, log), phone.page.return_value)
+        phone.call.assert_called_once_with("shell", "am", "task", "focus", "299")
+        log.assert_any_call("resume_from_taobao_ad", activity=ad)
+        back.assert_called_once_with(phone, g.GAME)
+        phone.page.assert_called_once_with(check_shortcut=True)
+
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
         elapsed = [0]
@@ -320,10 +346,54 @@ class GameCenterTests(unittest.TestCase):
         phone.input.assert_called_once_with(ad, "tap", 861, 666)
         phone.call.assert_not_called()
 
+    @patch("gcenter.time.sleep")
+    def test_ad_close_input_rechecks_foreground_and_skips_stale_button(self, _sleep):
+        phone = object.__new__(g.Phone)
+        current = g.PKG, g.SIGMOB_TRANSPARENT
+        game = g.PKG, g.GAME
+        phone.activity = Mock(side_effect=[current, game, game])
+        phone.call = Mock()
+        tree = ET.Element("hierarchy")
+        close = node(tree, "关闭", bounds="[828,644][894,689]")
+        close.attrib.update({"package": g.PKG, "resource-id": "tobid:id/tobid_interstitial_skip_text"})
+        phone.tree = Mock(return_value=tree)
+
+        self.assertTrue(g.close_interstitial(phone, current))
+        phone.call.assert_not_called()
+        self.assertEqual(phone.activity.call_count, 3)
+
+    @patch("gcenter.visual_button")
+    @patch("gcenter.time.sleep")
+    def test_sigmob_card_uses_unlabelled_close_in_ad_header(self, _sleep, visual):
+        phone = Mock()
+        current = g.PKG, g.SIGMOB_TRANSPARENT
+        phone.activity.side_effect = [current, current, (g.PKG, g.GAME)]
+        tree = ET.Element("hierarchy")
+        area = node(tree, kind="android.view.View", bounds="[85,304][995,2155]")
+        area.attrib.update({"package": g.PKG, "resource-id": "ad_area"})
+        feedback = node(area, "反馈", bounds="[112,335][242,401]")
+        close = node(area, bounds="[899,335][965,401]")
+        content = node(area, kind="android.view.View")
+        marker = node(tree, "广告")
+        for item in (feedback, close, content, marker):
+            item.set("package", g.PKG)
+        phone.tree.return_value = tree
+        log = Mock()
+
+        self.assertTrue(g.close_interstitial(phone, current, log))
+        phone.input.assert_called_once_with(g.SIGMOB_TRANSPARENT, "tap", 932, 368)
+        log.assert_called_once_with("ad_card_close_tapped", activity=g.SIGMOB_TRANSPARENT)
+        visual.assert_not_called()
+        marker.set("text", "")
+        self.assertIsNone(g.sigmob_card_close(tree))
+
     @patch("gcenter.visual_button")
     @patch("gcenter.time.sleep")
     def test_ad_redirect_while_reading_tree_restores_original_task(self, _sleep, visual):
-        phone = Mock()
+        phone = object.__new__(g.Phone)
+        phone.call = Mock()
+        phone.tree = Mock()
+        phone.activity = Mock()
         ad = "com.windmill.sdk.widget.InterstitialView_4012001"
         current = g.PKG, ad
         external = "com.android.browser", "com.android.browser.BrowserActivity"
@@ -337,7 +407,8 @@ class GameCenterTests(unittest.TestCase):
         self.assertTrue(g.close_interstitial(phone, current, log))
         visual.assert_not_called()
         phone.call.assert_any_call("shell", "am", "task", "focus", "548")
-        phone.input.assert_called_once_with(ad, "tap", 861, 666)
+        sent = [call.args for call in phone.call.call_args_list if call.args[:2] == ("shell", "input")]
+        self.assertEqual(sent, [("shell", "input", "tap", 861, 666)])
         log.assert_called_once_with("ad_redirect_recovered", activity=ad, redirect_package=external[0])
 
     @patch("gcenter.time.sleep")
