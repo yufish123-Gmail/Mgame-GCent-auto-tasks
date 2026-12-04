@@ -362,6 +362,22 @@ class GameCenterTests(unittest.TestCase):
         phone.call.assert_not_called()
         self.assertEqual(phone.activity.call_count, 3)
 
+    @patch("gcenter.visual_button", side_effect=[None, (985, 102)])
+    @patch("gcenter.close_interstitial", return_value=True)
+    def test_game_exit_rechecks_interstitial_that_covers_screenshot_button(self, close, visual):
+        phone = object.__new__(g.Phone)
+        ad = g.PKG, "com.windmill.sdk.widget.InterstitialView_4012003"
+        phone.activity = Mock(side_effect=[(g.PKG, g.GAME), ad, ad, (g.PKG, g.CENTER)])
+        phone.screenshot = Mock(return_value=b"game")
+        phone.call = Mock()
+        phone.log = Mock()
+
+        g.return_to_center(phone, g.GAME)
+
+        self.assertEqual(visual.call_count, 2)
+        phone.call.assert_not_called()
+        close.assert_called_once_with(phone, ad, phone.log)
+
     @patch("gcenter.visual_button")
     @patch("gcenter.time.sleep")
     def test_sigmob_card_uses_unlabelled_close_in_ad_header(self, _sleep, visual):
@@ -385,6 +401,23 @@ class GameCenterTests(unittest.TestCase):
         log.assert_called_once_with("ad_card_close_tapped", activity=g.SIGMOB_TRANSPARENT)
         visual.assert_not_called()
         marker.set("text", "")
+        self.assertIsNone(g.sigmob_card_close(tree))
+
+    def test_sigmob_card_ignores_full_panel_text_view_and_requires_unique_close(self):
+        tree = ET.Element("hierarchy")
+        area = node(tree, kind="android.view.View", bounds="[85,304][995,2155]")
+        area.attrib.update({"package": g.PKG, "resource-id": "ad_area"})
+        for item in (
+            node(area, bounds="[899,335][965,401]"),
+            node(area, bounds="[85,304][995,2155]"),
+            node(area, "反馈", bounds="[112,335][242,401]"),
+            node(area, kind="android.view.View"),
+            node(tree, "广告"),
+        ):
+            item.set("package", g.PKG)
+
+        self.assertEqual(g.sigmob_card_close(tree), (932, 368))
+        node(area, bounds="[780,335][846,401]").set("package", g.PKG)
         self.assertIsNone(g.sigmob_card_close(tree))
 
     @patch("gcenter.visual_button")
@@ -814,6 +847,41 @@ class GameCenterTests(unittest.TestCase):
         play.assert_called_once()
         self.assertEqual(refresh.call_count, 2)
         self.assertEqual(events[-1][0], "run_completed")
+
+    def test_two_center_launch_timeouts_refresh_before_opening_next_card(self):
+        def page_with_coins(coins):
+            page = g.Page(home_tree())
+            bounds = (40, 400, 240, 480)
+            page.cards["recommend"] = [g.Card(name, 60, amount, bounds, bounds, "recommend")
+                                       for name, amount in zip(("第一张", "第二张", "第三张"), coins)]
+            return page
+
+        marked = page_with_coins((10, 10, 10))
+        reopened = page_with_coins((0, 0, 10))
+        cleared = page_with_coins((0, 0, 0))
+        phone = Mock(width=1080, height=2400)
+        phone.page.return_value = reopened
+        args = SimpleNamespace(serial=None, section="recommend", limit=3, execute=True)
+        wait_results = [g.GameCenterLaunchTimeout(), g.GameCenterLaunchTimeout(), g.GAME]
+        badges = [("still_marked", marked), ("still_marked", marked), ("badge_removed", cleared)]
+        events = []
+        with (
+            patch("gcenter.prepare_center", return_value=marked),
+            patch("gcenter.first_screen", return_value=marked),
+            patch("gcenter.refresh_center", return_value=reopened) as refresh,
+            patch("gcenter.wait_game", side_effect=wait_results),
+            patch("gcenter.badge_result", side_effect=badges),
+            patch("gcenter.play_seconds") as play,
+            patch("gcenter.return_to_center"),
+            patch("gcenter.time.sleep"),
+        ):
+            g.run(args, lambda event, **fields: events.append((event, fields)), phone=phone)
+        refresh.assert_called_once_with(phone)
+        play.assert_called_once()
+        trace = [fields["game"] if event == "open" else event for event, fields in events
+                 if event in ("open", "launch_recovery_refresh")]
+        self.assertEqual(trace, ["第一张", "第二张", "launch_recovery_refresh", "第三张"])
+        self.assertEqual(events[-1][0], "limit_reached")
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.refresh_center")

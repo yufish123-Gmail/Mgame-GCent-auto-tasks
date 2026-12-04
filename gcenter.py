@@ -53,6 +53,10 @@ class GameTransitionError(RuntimeError):
     pass
 
 
+class GameCenterLaunchTimeout(GameTransitionError):
+    pass
+
+
 class VerificationRequired(RuntimeError):
     pass
 
@@ -296,14 +300,18 @@ def is_interstitial(activity):
 
 
 def wait_game(phone):
+    stayed_in_center = True
     for _ in range(16):
         pkg, act = phone.activity()
+        stayed_in_center &= (pkg, act) == (PKG, CENTER)
         if pkg == PKG and is_game(act):
             return act
         if pkg == PKG and (is_interstitial(act) or act in AD_LANDINGS):
             if not close_interstitial(phone, (pkg, act), phone.log):
                 break
         time.sleep(.65)
+    if stayed_in_center:
+        raise GameCenterLaunchTimeout("点击后一直停留在游戏中心，未开始计时")
     raise GameTransitionError("未确认小游戏已在前台，未开始计时")
 
 
@@ -368,7 +376,10 @@ def return_to_center(phone, act):
             prompt = visual_button(phone, "game_update.png", (153, 391, 280, 466), raw)
             point = None if prompt else visual_button(phone, "game_return.png", (350, 0, 432, 85), raw)
             if point:
-                phone.input(act, "tap", *point)
+                try:
+                    phone.input(act, "tap", *point)
+                except ForegroundChanged:
+                    continue
                 time.sleep(1.5)
                 continue
         try:
@@ -418,24 +429,28 @@ def return_to_center(phone, act):
 
 def sigmob_card_close(tree):
     areas = [n for n in tree.iter() if n.get("package") == PKG and n.get("resource-id") == "ad_area"]
-    if len(areas) != 1 or len(areas[0]) != 3 or not any(
+    if len(areas) != 1 or not any(
             n.get("package") == PKG and label(n) == "广告" for n in tree.iter()):
         return None
-    feedback, close, _ = areas[0]
-    if (label(feedback) != "反馈" or label(close)
-            or any(n.get("package") != PKG or n.get("class") != "android.widget.TextView"
-                   for n in (feedback, close))):
+    area, = areas
+    controls = [n for n in area if n.get("package") == PKG and n.get("class") == "android.widget.TextView"]
+    feedback = [box(n) for n in controls if label(n) == "反馈"]
+    panel = box(area)
+    if len(feedback) != 1 or not center_of(feedback[0]) or not center_of(panel):
         return None
-    feedback_bounds, bounds, area = map(box, (feedback, close, areas[0]))
-    if not all(len(rect) == 4 for rect in (feedback_bounds, bounds, area)):
+    left, top, edge, floor = panel
+    feedback_left, y, feedback_right, bottom = feedback[0]
+    if not (left <= feedback_left < feedback_right < edge and top <= y < bottom <= floor):
         return None
-    x, y, right, bottom = bounds
-    same_row = feedback_bounds[1::2] == (y, bottom)
-    inside_header = (area[0] <= feedback_bounds[0] < feedback_bounds[2] < x < right <= area[2]
-                     and area[1] <= y < bottom <= area[3])
-    if same_row and inside_header and abs((right-x) - (bottom-y)) <= 2:
-        return center_of(bounds)
-    return None
+    targets = []
+    for n in controls:
+        bounds = box(n)
+        if label(n) or len(bounds) != 4 or bounds[1::2] != (y, bottom):
+            continue
+        x, _, right, _ = bounds
+        if feedback_right < x < right <= edge and abs((right-x) - (bottom-y)) <= 2:
+            targets.append(center_of(bounds))
+    return targets[0] if len(targets) == 1 else None
 
 
 def close_interstitial(phone, current, log=None):
@@ -805,7 +820,6 @@ def hot_viewport(phone, page):
 def scroll_hot(phone):
     phone.input(CENTER, "swipe", phone.width//2, int(phone.height*.77),
                 phone.width//2, int(phone.height*.36), 520)
-    time.sleep(.5)
 
 
 def recheck_pending(phone, pending, log):
@@ -900,7 +914,21 @@ def run(args, log, *, phone=None, diagnostic=None):
         retried_offscreen = False
         refresh_attempted = False
         reopened = False
+        launch_timeouts = 0
+        launch_refresh_attempted = False
         while True:
+            if launch_timeouts >= 2:
+                if launch_refresh_attempted:
+                    raise RuntimeError("重新打开游戏中心后仍连续启动超时")
+                launch_refresh_attempted = True
+                next_page = refresh_center(phone)
+                log("launch_recovery_refresh", section=key, reopened=next_page is not None)
+                if next_page is None:
+                    raise RuntimeError("连续启动超时，无法重新打开游戏中心")
+                launch_timeouts = 0
+                reopened = True
+                last_scroll = None
+                still = pass_scrolls = swipes = 0
             page = next_page if next_page is not None else phone.page()
             next_page = None
             page = recheck_visible_pending(phone, page, key, unresolved, reopened, log)
@@ -974,6 +1002,7 @@ def run(args, log, *, phone=None, diagnostic=None):
             try:
                 phone.input(CENTER, "tap", *point)
                 act = wait_game(phone)
+                launch_timeouts = 0
                 timing[stage] = time.monotonic() - stage_started
                 stage, stage_started = "play_elapsed_seconds", time.monotonic()
                 if use_desktop and desktop_wait(phone, act, seconds+1, log):
@@ -991,6 +1020,7 @@ def run(args, log, *, phone=None, diagnostic=None):
                 timing[stage] = time.monotonic() - stage_started
             except (GameTransitionError, ForegroundChanged) as exc:
                 timing[stage] = time.monotonic() - stage_started
+                launch_timeouts = launch_timeouts + 1 if isinstance(exc, GameCenterLaunchTimeout) else 0
                 recovery_started = time.monotonic()
                 interrupted = True
                 log("round_interrupted", section=key, game=card.name, reason=str(exc))
