@@ -746,8 +746,9 @@ def first_screen(phone, page):
     for _ in range(40):
         y, bottom = page.anchors["recommend"][1::2]
         near_top = bottom > y and page.top <= y < page.bottom
+        swipe_duration = 150 if not near_top and hot_viewport(phone, page) else 230
         phone.input(CENTER, "swipe", phone.width//2, int(phone.height*.20),
-                    phone.width//2, int(phone.height*.82), 230)
+                    phone.width//2, int(phone.height*.82), swipe_duration)
         time.sleep(.5)
         page = phone.page()
         if near_top and page.top <= page.anchors["recommend"][1] < page.bottom:

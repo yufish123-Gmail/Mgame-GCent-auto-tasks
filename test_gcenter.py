@@ -679,6 +679,17 @@ class GameCenterTests(unittest.TestCase):
         self.assertLess(last[3], last[5])
 
     @patch("gcenter.time.sleep")
+    def test_return_to_first_screen_uses_fast_swipe_only_away_from_recommend(self, _sleep):
+        tail, first = g.Page(home_tree()), g.Page(home_tree())
+        tail.anchors["recommend"] = (0, 0, 0, 0)
+        first.anchors["recommend"] = (40, 400, 240, 480)
+        phone = Mock(width=1080, height=2400)
+        phone.page.side_effect = [first, first]
+
+        self.assertIs(g.first_screen(phone, tail), first)
+        self.assertEqual([c.args[-1] for c in phone.input.call_args_list], [150, 230])
+
+    @patch("gcenter.time.sleep")
     @patch("gcenter.return_to_center")
     @patch("gcenter.play_seconds")
     @patch("gcenter.wait_game", return_value=g.GAME)
