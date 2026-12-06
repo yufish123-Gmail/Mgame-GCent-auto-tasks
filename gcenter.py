@@ -743,15 +743,21 @@ def prepare_center(phone, log):
 
 
 def first_screen(phone, page):
-    for _ in range(40):
+    started = time.monotonic()
+    fast_swipes = 0
+    for swipes in range(1, 41):
         y, bottom = page.anchors["recommend"][1::2]
         near_top = bottom > y and page.top <= y < page.bottom
         swipe_duration = 150 if not near_top and hot_viewport(phone, page) else 230
         phone.input(CENTER, "swipe", phone.width//2, int(phone.height*.20),
                     phone.width//2, int(phone.height*.82), swipe_duration)
+        fast_swipes += swipe_duration == 150
         time.sleep(.5)
         page = phone.page()
         if near_top and page.top <= page.anchors["recommend"][1] < page.bottom:
+            if phone.log:
+                phone.log("first_screen_reached", swipes=swipes, fast_swipes=fast_swipes,
+                          elapsed_seconds=round(time.monotonic() - started, 2))
             return page
     raise RuntimeError("无法定位好游推荐，尚未确认扫描起点")
 

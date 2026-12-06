@@ -688,6 +688,7 @@ class GameCenterTests(unittest.TestCase):
 
         self.assertIs(g.first_screen(phone, tail), first)
         self.assertEqual([c.args[-1] for c in phone.input.call_args_list], [150, 230])
+        phone.log.assert_called_once_with("first_screen_reached", swipes=2, fast_swipes=1, elapsed_seconds=ANY)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.return_to_center")

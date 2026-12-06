@@ -84,6 +84,7 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 | `desktop_timer_fallback` | 桌面等待条件未满足，原游戏在前台时转为前台计时。 |
 | `round_timing` | 单轮打开游戏、游戏阶段、退出、核验和异常恢复的耗时。游戏阶段包含选定模式下的等待与恢复。 |
 | `section_checked` | 区域扫描耗时、计划前台时长和计划桌面等待时长。`still_marked` 是当前页面仍有标识的游戏，`unresolved` 是待核对的游戏及原因。 |
+| `first_screen_reached` | 核验到首屏时记录 `swipes`（滑动次数）、`fast_swipes`（快滑次数）和 `elapsed_seconds`（导航耗时）。全量收尾的记录紧邻 `run_completed`。 |
 | `pending_section_checked`、`pending_recheck_finished` | 只复查相关区域后的结果和复查总耗时。 |
 | `run_completed` | 所选区域全部扫完、待复查项为空，手机已回到游戏中心首屏。`elapsed_seconds` 是本进程的运行耗时。 |
 | `limit_reached` | 达到 `-Limit` 指定的尝试轮数。 |
@@ -196,3 +197,9 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 北京时间 02:04:14 完成三域验收并返回首屏，用时 54 分 38 秒，比上轮少 3 分 51 秒。26 张奖励卡均首轮确认，无剩余项。卡片标示合计 260 金币，首页余额净增 305 金币，额外 45 金币的来源尚未确认。分区耗时、日志和截图见 [Agent.md](Agent.md#2026-12-06-实机效率回测北京时间)。
 
 回首屏时，程序在热门卡片可见、好游推荐尚未进入可视范围的阶段加快滑动。两次真机对比从同一热门末屏出发，回首屏从 38.14 秒降至 24.97 秒，均核验到同一首屏。该对比在奖励清空后单独完成。46 项离线测试通过。
+
+### 2026-12-07 真机回测
+
+北京时间 02:23:30 完成三域验收，耗时 53 分 31 秒，比上轮少 1 分 07 秒。26 张都在首轮确认，剩余 0 张。首页金币余额净增 260，与卡片标示总额一致。
+
+回首屏优化已在全量收尾验证。6 次滑动中有 5 次快滑，回首屏用时 24.85 秒。插屏处理合计约 3 分 58 秒，「开心连不停」占 72.9 秒。46 项离线测试通过。分区数据与本地证据见 [Agent.md](Agent.md#2026-12-07-实机效率回测北京时间)。
