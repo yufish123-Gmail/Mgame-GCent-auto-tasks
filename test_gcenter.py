@@ -142,6 +142,13 @@ class GameCenterTests(unittest.TestCase):
             capture_output=True, timeout=22,
         )
 
+    @patch("gcenter.subprocess.run", return_value=subprocess.CompletedProcess([], 1, b"", b""))
+    def test_adb_failure_without_stderr_reports_command_and_exit_code(self, _adb_run):
+        phone = object.__new__(g.Phone)
+        phone.args = ["adb", "-d"]
+        with self.assertRaisesRegex(RuntimeError, "ADB shell 失败，退出码 1"):
+            phone.call("shell", "dumpsys", "activity", "activities")
+
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()
 
@@ -894,6 +901,35 @@ class GameCenterTests(unittest.TestCase):
                  if event in ("open", "launch_recovery_refresh")]
         self.assertEqual(trace, ["第一张", "第二张", "launch_recovery_refresh", "第三张"])
         self.assertEqual(events[-1][0], "limit_reached")
+
+    def test_stationary_clipped_editor_card_refreshes_after_two_reveals(self):
+        clipped = g.Page(home_tree())
+        reopened = g.Page(home_tree())
+        edge = (1061, 1149, 1080, 1204)
+        visible = (40, 400, 240, 480)
+        clipped.cards["editor"] = [g.Card("春秋玄奇", 80, 10, edge, edge, "compact")]
+        reopened.cards["editor"] = [g.Card("春秋玄奇", 80, 10, visible, visible, "compact")]
+        cleared = g.Page(home_tree())
+        cleared.cards["editor"] = [g.Card("春秋玄奇", 80, 0, visible, visible, "compact")]
+        phone = Mock(width=1080, height=2400)
+        phone.page.return_value = clipped
+        args = SimpleNamespace(serial=None, section="editor", limit=1, execute=True)
+        log = Mock()
+        with (
+            patch("gcenter.prepare_center", return_value=clipped),
+            patch("gcenter.first_screen", return_value=clipped),
+            patch("gcenter.refresh_center", return_value=reopened) as refresh,
+            patch("gcenter.wait_game", return_value=g.GAME),
+            patch("gcenter.badge_result", return_value=("badge_removed", cleared)),
+            patch("gcenter.play_seconds") as play,
+            patch("gcenter.return_to_center"),
+        ):
+            g.run(args, log, phone=phone)
+        self.assertEqual(phone.reveal.call_count, 2)
+        refresh.assert_called_once_with(phone)
+        phone.input.assert_called_once_with(g.CENTER, "tap", 140, 440)
+        play.assert_called_once()
+        log.assert_any_call("reveal_refresh", section="editor", game="春秋玄奇", reopened=True)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.refresh_center")

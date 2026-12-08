@@ -185,7 +185,7 @@ class Phone:
                 raise AdbDeviceUnavailable(
                     f"ADB 设备不可用，请重新连接并解锁手机，确认 adb devices 显示 device 后重新运行 ({error})"
                 )
-            raise RuntimeError(error)
+            raise RuntimeError(error or f"ADB {args[0]} 失败，退出码 {proc.returncode}，未返回错误说明")
         return proc.stdout
 
     def activity(self):
@@ -923,6 +923,9 @@ def run(args, log, *, phone=None, diagnostic=None):
         reopened = False
         launch_timeouts = 0
         launch_refresh_attempted = False
+        last_clipped_card = None
+        stalled_reveals = 0
+        reveal_refresh_attempted = False
         while True:
             if launch_timeouts >= 2:
                 if launch_refresh_attempted:
@@ -987,6 +990,20 @@ def run(args, log, *, phone=None, diagnostic=None):
             card = min(candidates, key=lambda c: (attempts.get(c.name, 0), page.point(c, phone.width) is None))
             point = page.point(card, phone.width)
             if not point:
+                x, y, right, bottom = card.target
+                clipped_compact = (card.layout == "compact" and 0 < right-x < 38
+                                   and bottom-y >= 29 and page.top < (y+bottom)//2 < page.bottom)
+                clipped_state = (card.name, card.target) if clipped_compact else None
+                stalled_reveals = stalled_reveals + 1 if clipped_state and clipped_state == last_clipped_card else 0
+                last_clipped_card = clipped_state
+                if stalled_reveals >= 2 and swipes >= 2 and not reveal_refresh_attempted:
+                    reveal_refresh_attempted = True
+                    next_page = refresh_center(phone)
+                    log("reveal_refresh", section=key, game=card.name, reopened=next_page is not None)
+                    if next_page is not None:
+                        reopened = True
+                        swipes = 0
+                    continue
                 if swipes >= 18:
                     raise RuntimeError(f"滚动后仍无法定位 {card.name}")
                 phone.reveal(page, key, card)
@@ -998,6 +1015,8 @@ def run(args, log, *, phone=None, diagnostic=None):
             if not 1 <= seconds <= 600:
                 raise RuntimeError(f"{HEADERS[key]} 的 {card.name} 有奖励，但时长未识别")
             swipes = 0
+            last_clipped_card = None
+            stalled_reveals = 0
             use_desktop = timing_mode == "desktop" and not attempts.get(card.name, 0)
             log("open", section=key, game=card.name, coins=card.coins, seconds=seconds,
                 duration_source=source, attempt=attempts.get(card.name, 0)+1,
