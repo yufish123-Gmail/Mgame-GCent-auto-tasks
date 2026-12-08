@@ -346,6 +346,17 @@ def shortcut_overlay(phone):
     return None
 
 
+def wait_for_center_after_return(phone):
+    settle_by = time.monotonic() + 1.5
+    time.sleep(.4)
+    if phone.activity() == (PKG, CENTER):
+        return True
+    remaining = settle_by - time.monotonic()
+    if remaining > 0:
+        time.sleep(remaining)
+    return False
+
+
 def return_to_center(phone, act):
     handled_updates = set()
     update_task = None
@@ -380,7 +391,8 @@ def return_to_center(phone, act):
                     phone.input(act, "tap", *point)
                 except ForegroundChanged:
                     continue
-                time.sleep(1.5)
+                if wait_for_center_after_return(phone):
+                    return
                 continue
         try:
             tree = phone.tree(compressed=True)
@@ -422,7 +434,8 @@ def return_to_center(phone, act):
                 phone.input(act, "tap", *point)
             else:
                 phone.input(act, "keyevent", "KEYCODE_BACK")
-        time.sleep(1.5)
+        if wait_for_center_after_return(phone):
+            return
     if phone.activity() != (PKG, CENTER):
         raise GameTransitionError("游戏退出后未回到游戏中心")
 
