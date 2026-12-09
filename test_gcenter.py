@@ -538,7 +538,7 @@ class GameCenterTests(unittest.TestCase):
         log.assert_any_call("ad_web_toolbar_tapped", control="关闭按钮")
 
     @patch("gcenter.time.sleep")
-    @patch("gcenter.time.monotonic", side_effect=[10.0, 10.5])
+    @patch("gcenter.time.monotonic", side_effect=[10.0, 10.5, 11.5])
     def test_game_return_keeps_settle_time_when_center_is_not_ready(self, _clock, sleep):
         phone = Mock()
         phone.activity.return_value = g.PKG, g.GAME
@@ -547,6 +547,7 @@ class GameCenterTests(unittest.TestCase):
 
         self.assertEqual([call.args for call in sleep.call_args_list], [(.4,), (1.0,)])
         phone.activity.assert_called_once_with()
+        phone.log.assert_called_once_with("game_return_probe", ready_early=False, elapsed_seconds=1.5)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.visual_button", side_effect=[None, (990, 102)])
@@ -559,6 +560,7 @@ class GameCenterTests(unittest.TestCase):
         phone.input.assert_called_once_with(g.GAME, "tap", 990, 102)
         sleep.assert_called_once_with(.4)
         phone.tree.assert_not_called()
+        phone.log.assert_called_once_with("game_return_probe", ready_early=True, elapsed_seconds=ANY)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.activity_history")

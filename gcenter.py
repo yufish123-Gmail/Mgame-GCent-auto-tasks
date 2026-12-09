@@ -347,14 +347,17 @@ def shortcut_overlay(phone):
 
 
 def wait_for_center_after_return(phone):
-    settle_by = time.monotonic() + 1.5
+    started = time.monotonic()
     time.sleep(.4)
-    if phone.activity() == (PKG, CENTER):
-        return True
-    remaining = settle_by - time.monotonic()
-    if remaining > 0:
-        time.sleep(remaining)
-    return False
+    ready_early = phone.activity() == (PKG, CENTER)
+    if not ready_early:
+        remaining = started + 1.5 - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+    if phone.log is not None:
+        phone.log("game_return_probe", ready_early=ready_early,
+                  elapsed_seconds=round(time.monotonic() - started, 3))
+    return ready_early
 
 
 def return_to_center(phone, act):
@@ -1140,7 +1143,8 @@ def main():
         evidence_events = ("screenshot", "screenshot_unavailable")
         if event in ("foreground_timer", "desktop_timer", "desktop_timer_finished", "desktop_timer_fallback",
                      "ad_closed", "ad_card_close_tapped", "ad_redirect_recovered", "ad_web_closed", "game_task_restored",
-                     "game_returned_early", "game_update_dismissed", "ad_web_toolbar_tapped", *evidence_events):
+                     "game_returned_early", "game_return_probe", "game_update_dismissed", "ad_web_toolbar_tapped",
+                     *evidence_events):
             fields.update({k: v for k, v in context.items() if k in ("section", "game")})
         if event == "stopped":
             fields.update(context)

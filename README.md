@@ -85,6 +85,7 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 | `ad_web_toolbar_tapped`、`game_update_dismissed` | 记录实际使用的广告页顶栏或游戏更新控件。 |
 | `desktop_timer`、`desktop_timer_finished` | 已确认进入桌面开始等待，以及等待结束并恢复原游戏任务。完成事件记录实际等待秒数。 |
 | `desktop_timer_fallback` | 桌面等待条件未满足，原游戏在前台时转为前台计时。 |
+| `game_return_probe` | 返回操作后的等待结果。`ready_early` 为真表示提前确认游戏中心已在前台，`elapsed_seconds` 为此次等待的耗时。同一轮多次返回时会有多条记录。 |
 | `round_timing` | 单轮打开游戏、游戏阶段、退出、核验和异常恢复的耗时。游戏阶段包含选定模式下的等待与恢复。 |
 | `section_checked` | 区域扫描耗时、计划前台时长和计划桌面等待时长。`still_marked` 是当前页面仍有标识的游戏，`unresolved` 是待核对的游戏及原因。 |
 | `first_screen_reached` | 核验到首屏时记录 `swipes`（滑动次数）、`fast_swipes`（快滑次数）和 `elapsed_seconds`（导航耗时）。全量收尾的记录紧邻 `run_completed`。 |
@@ -220,3 +221,9 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 金币余额净增 275。卡片标示合计 260，流水合计与余额增量一致。额外 15 金币的具体游戏来源无法从统一发放名称确认。分区用时和证据见 [Agent.md](Agent.md#2026-12-09-实机效率回测北京时间)。
 
 正常退出游戏后先等待 0.4 秒并核对前台，确认已进入游戏中心即可开始两次奖励标识核验。退出较慢时沿用原有等待窗口。已结算卡片实机对比中，新逻辑 3 次有 2 次提前确认。50 项离线测试通过。
+
+### 2026-12-10 真机回测
+
+北京时间 02:35:45 完成三域验收并返回首屏。26 张卡全部结算，净增 260 金币，剩余 0 张。全程 55 分 32 秒，比上一轮少 3 秒。小编精选「向方块开炮」补跑一次，热门 10 张均首轮确认。
+
+提前确认在全量运行中触发了 27 次，共检查 30 次。单轮退出中位数从 3.1 秒降到 2.0 秒。常规日志已增加 `game_return_probe`，可查看每次确认结果和等待用时。50 项离线测试通过。分区用时和本地证据见 [Agent.md](Agent.md#2026-12-10-实机效率回测北京时间)。
