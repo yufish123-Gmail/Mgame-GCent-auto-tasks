@@ -431,12 +431,12 @@ def return_to_center(phone, act):
                 handled_updates.add(choice)
                 time.sleep(1.5)
                 continue
-        buttons = [n for n in nodes if label(n) == "返回" and
+        buttons = [point for n in nodes if label(n) == "返回" and
                    n.get("package") == PKG and n.get("clickable") == "true" and
-                   n.get("resource-id") == PKG + ":id/hao"]
+                   n.get("resource-id") in (PKG + ":id/hao", PKG + ":id/n3f") and
+                   (point := center_of(box(n)))]
         if len(buttons) == 1 and phone.activity() == current:
-            x, y, right, bottom = box(buttons[0])
-            phone.input(act, "tap", (x+right)//2, (y+bottom)//2)
+            phone.input(act, "tap", *buttons[0])
         elif phone.activity() == current:
             point = visual_button(phone, "game_return.png", (350, 0, 432, 85))
             if point:
@@ -753,19 +753,32 @@ def prepare_center(phone, log):
         return phone.page(check_shortcut=True)
     if pkg != PKG or not (is_game(current) or is_interstitial(current)):
         raise RuntimeError(f"请打开游戏中心首页，当前前台为 {pkg}/{current}")
-    # Hist entries list each Android task from its foreground activity down.
-    entries = activity_history(phone)
-    for owner, activity, task in entries:
-        if (owner, activity) != (pkg, current):
-            continue
-        chain = [(p, a) for p, a, t in entries if t == task]
-        game_index = 0 if is_game(current) else 1
-        if (len(chain) > game_index + 1 and chain[0] == (pkg, current)
-                and chain[game_index][0] == PKG and is_game(chain[game_index][1])
-                and chain[game_index + 1] == (PKG, CENTER)):
-            log("recover_to_center", activity=current)
-            return_to_center(phone, chain[game_index][1])
+    game_index = 0 if is_game(current) else 1
+    for attempt in range(3):
+        entries = activity_history(phone)
+        stale_interstitial = False
+        for owner, activity, task in entries:
+            if (owner, activity) != (pkg, current):
+                continue
+            chain = [(p, a) for p, a, t in entries if t == task]
+            if (len(chain) > game_index + 1 and chain[0] == (pkg, current)
+                    and chain[game_index][0] == PKG and is_game(chain[game_index][1])
+                    and chain[game_index + 1] == (PKG, CENTER)):
+                log("recover_to_center", activity=current)
+                return_to_center(phone, chain[game_index][1])
+                return phone.page(check_shortcut=True)
+            # The just-closed interstitial may still head the reported task history.
+            stale_interstitial |= (game_index == 0 and chain[1:3] == [(pkg, current), (PKG, CENTER)]
+                                   and chain[0][0] == PKG and is_interstitial(chain[0][1]))
+        if not stale_interstitial or attempt == 2:
+            break
+        log("recovery_stack_recheck", activity=current, attempt=attempt+1)
+        time.sleep(.5)
+        foreground = phone.activity()
+        if foreground == (PKG, CENTER):
             return phone.page(check_shortcut=True)
+        if foreground != (pkg, current):
+            break
     raise RuntimeError("未识别到同一任务栈中的游戏中心入口，请回到游戏中心首页")
 
 

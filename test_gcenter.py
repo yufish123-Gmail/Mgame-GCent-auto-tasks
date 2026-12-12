@@ -314,6 +314,25 @@ class GameCenterTests(unittest.TestCase):
         back.assert_called_once_with(phone, g.GAME)
         phone.page.assert_called_once_with(check_shortcut=True)
 
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.return_to_center")
+    @patch("gcenter.activity_history")
+    def test_resume_rechecks_a_just_closed_interstitial_before_returning(self, history, back, sleep):
+        phone = Mock()
+        phone.activity.return_value = (g.PKG, g.GAME)
+        current = [(g.PKG, activity, "406") for activity in (g.GAME, g.CENTER)]
+        previous = [(g.PKG, g.SIGMOB_TRANSPARENT, "406"), *current]
+        history.side_effect = [previous, current]
+        log = Mock()
+
+        self.assertIs(g.prepare_center(phone, log), phone.page.return_value)
+
+        self.assertEqual(history.call_count, 2)
+        sleep.assert_called_once_with(.5)
+        log.assert_any_call("recovery_stack_recheck", activity=g.GAME, attempt=1)
+        back.assert_called_once_with(phone, g.GAME)
+        phone.page.assert_called_once_with(check_shortcut=True)
+
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
         elapsed = [0]
@@ -595,6 +614,23 @@ class GameCenterTests(unittest.TestCase):
         sleep.assert_called_once_with(.4)
         phone.tree.assert_not_called()
         phone.log.assert_called_once_with("game_return_probe", ready_early=True, elapsed_seconds=ANY)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.visual_button", return_value=None)
+    def test_game_return_taps_the_landscape_native_control(self, _visual, _sleep):
+        phone = Mock()
+        game = (g.PKG, g.GAME)
+        phone.activity.side_effect = [game, game, (g.PKG, g.CENTER)]
+        tree = ET.Element("hierarchy")
+        node(tree, "返回", bounds="[2245,58][2372,146]").attrib.update(
+            {"package": g.PKG, "clickable": "true", "resource-id": g.PKG + ":id/n3f"})
+        node(tree, "返回", bounds="[1000,50][1120,220]").attrib.update(
+            {"package": g.PKG, "clickable": "true", "resource-id": g.PKG + ":id/other"})
+        phone.tree.return_value = tree
+
+        g.return_to_center(phone, g.GAME)
+
+        phone.input.assert_called_once_with(g.GAME, "tap", 2308, 102)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.activity_history")
