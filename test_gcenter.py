@@ -79,6 +79,16 @@ class GameCenterTests(unittest.TestCase):
             phone.input(g.CENTER, "tap", 500, 600)
         phone.call.assert_called_once_with("shell", "dumpsys", "activity", "activities")
 
+    def test_prepare_center_explains_system_lock_after_reconnect(self):
+        phone = Mock()
+        phone.activity.return_value = ("", "")
+        phone.awake.return_value = True
+        phone.call.return_value = "mIsShowing=true\nmInputRestricted=true"
+        with self.assertRaisesRegex(RuntimeError, "手机停在系统锁屏"):
+            g.prepare_center(phone, Mock())
+        phone.call.assert_called_once_with("shell", "dumpsys", "window", "policy")
+        phone.input.assert_not_called()
+
     @patch("gcenter.shortcut_overlay")
     @patch("gcenter.time.sleep")
     def test_shortcut_prompt_closes_both_layers_before_returning_cards(self, _sleep, overlay):
@@ -92,6 +102,30 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual([call.args for call in phone.input.call_args_list],
                          [(g.CENTER, "tap", 906, 928), (g.CENTER, "tap", 1009, 1124)])
         self.assertEqual(phone.tree.call_count, 3)
+
+    @patch("gcenter.time.sleep")
+    def test_desktop_entry_overlay_requires_title_and_close_when_tree_is_blocked(self, _sleep):
+        import cv2
+        import numpy as np
+
+        frame = np.zeros((960, 432), dtype=np.uint8)
+        title = cv2.imread(str(g.ROOT / "templates" / "shortcut_entry_header.png"), cv2.IMREAD_GRAYSCALE)
+        close = cv2.imread(str(g.ROOT / "templates" / "shortcut_entry_close.png"), cv2.IMREAD_GRAYSCALE)
+        blank = cv2.imencode(".png", frame)[1].tobytes()
+        frame[527:553, 36:185] = title
+        phone = object.__new__(g.Phone)
+        phone.log = Mock()
+        phone.activity = Mock(return_value=(g.PKG, g.CENTER))
+        phone.input = Mock()
+        phone.screenshot = Mock(return_value=cv2.imencode(".png", frame)[1].tobytes())
+        self.assertIsNone(g.shortcut_overlay(phone))
+
+        frame[478:496, 385:401] = close
+        phone.screenshot.side_effect = [cv2.imencode(".png", frame)[1].tobytes(), blank]
+        phone.tree = Mock(side_effect=[ET.Element("hierarchy"), home_tree()])
+        self.assertIsInstance(phone.page(), g.Page)
+        phone.input.assert_called_once_with(g.CENTER, "tap", 393, 487)
+        phone.log.assert_called_once_with("center_shortcut_closed", title="桌面入口提示（前往桌面）")
 
     @patch("gcenter.time.sleep")
     def test_late_badge_recheck_shares_one_fresh_page_and_keeps_ambiguous_names(self, _sleep):
@@ -565,22 +599,26 @@ class GameCenterTests(unittest.TestCase):
     @patch("gcenter.time.sleep")
     @patch("gcenter.activity_history")
     @patch("gcenter.visual_button")
-    def test_confirm_only_update_can_return_from_restarted_game(self, visual, history, _sleep):
-        phone = Mock()
+    def test_single_button_updates_can_return_from_restarted_game(self, visual, history, _sleep):
         game, updated = (g.PKG, g.GAME), (g.PKG, g.GAME + "1")
-        phone.activity.side_effect = [game, updated, updated, (g.PKG, g.CENTER)]
-        history.side_effect = [[(*game, "1"), (g.PKG, g.CENTER, "1")],
-                               [(*updated, "1"), (g.PKG, g.CENTER, "1")]]
-        visual.side_effect = [(1, 1), (990, 102)]
-        tree = ET.Element("hierarchy")
-        for name, bounds in (("更新提示", "[400,1000][600,1100]"),
-                             ("新版本已经准备好，是否重启应用？", "[160,1150][910,1200]"),
-                             ("确认", "[140,1269][940,1406]")):
-            node(tree, name, bounds=bounds).set("package", g.PKG)
-        phone.tree.return_value = tree
-        g.return_to_center(phone, g.GAME)
-        self.assertEqual([c.args for c in phone.input.call_args_list],
-                         [(g.GAME, "tap", 540, 1337), (updated[1], "tap", 990, 102)])
+        dialogs = (("新版本已经准备好，是否重启应用？", "确认"), ("新版本已经准备好", "立即重启"))
+        for message, button in dialogs:
+            with self.subTest(button=button):
+                phone = Mock()
+                phone.activity.side_effect = [game, updated, updated, (g.PKG, g.CENTER)]
+                history.side_effect = [[(*game, "1"), (g.PKG, g.CENTER, "1")],
+                                       [(*updated, "1"), (g.PKG, g.CENTER, "1")]]
+                visual.side_effect = [(1, 1), (990, 102)]
+                tree = ET.Element("hierarchy")
+                for name, bounds in (("更新提示", "[140,994][940,1113]"),
+                                     (message, "[140,1113][940,1268]"),
+                                     (button, "[140,1269][940,1406]")):
+                    node(tree, name, bounds=bounds).set("package", g.PKG)
+                phone.tree.return_value = tree
+                g.return_to_center(phone, g.GAME)
+                self.assertEqual([c.args for c in phone.input.call_args_list],
+                                 [(g.GAME, "tap", 540, 1337), (updated[1], "tap", 990, 102)])
+                phone.log.assert_any_call("game_update_dismissed", activity=g.GAME, control=button)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.activity_history")
@@ -711,7 +749,7 @@ class GameCenterTests(unittest.TestCase):
         self.assertLess(last[3], last[5])
 
     @patch("gcenter.time.sleep")
-    def test_return_to_first_screen_uses_fast_swipe_only_away_from_recommend(self, _sleep):
+    def test_return_to_first_screen_uses_fast_swipe_only_away_from_recommend(self, sleep):
         tail, first = g.Page(home_tree()), g.Page(home_tree())
         tail.anchors["recommend"] = (0, 0, 0, 0)
         first.anchors["recommend"] = (40, 400, 240, 480)
@@ -720,6 +758,8 @@ class GameCenterTests(unittest.TestCase):
 
         self.assertIs(g.first_screen(phone, tail), first)
         self.assertEqual([c.args[-1] for c in phone.input.call_args_list], [150, 230])
+        self.assertEqual(phone.page.call_count, 2)
+        sleep.assert_called_once_with(.5)
         phone.log.assert_called_once_with("first_screen_reached", swipes=2, fast_swipes=1, elapsed_seconds=ANY)
 
     @patch("gcenter.time.sleep")

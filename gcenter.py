@@ -228,7 +228,7 @@ class Phone:
             compact_labels = {re.sub(r"\s+", "", value) for value in labels}
             shortcut_hint = ("已尝试添加到桌面" in compact_labels
                              or {"立即添加", "找到桌面快捷方式并打开"} <= compact_labels)
-            if check_shortcut or shortcut_hint:
+            if check_shortcut or shortcut_hint or (self.log is not None and "玩游戏" not in labels):
                 prompt = shortcut_overlay(self)
                 check_shortcut = False
                 if prompt:
@@ -343,6 +343,10 @@ def shortcut_overlay(phone):
         point = visual_button(phone, "shortcut_sheet_close.png", (370, 413, 432, 485), raw)
         if point:
             return "快捷方式添加指引", point
+    if visual_button(phone, "shortcut_entry_header.png", (20, 505, 235, 580), raw):
+        point = visual_button(phone, "shortcut_entry_close.png", (365, 439, 424, 522), raw)
+        if point:
+            return "桌面入口提示（前往桌面）", point
     return None
 
 
@@ -405,12 +409,14 @@ def return_to_center(phone, act):
         labels = {label(n) for n in nodes if n.get("package") == PKG and center_of(box(n))}
         restart_prompt = any(re.fullmatch(r"新版本已经准备好[，,](?:是否重启(?:应用|游戏)[？?]|请重启应用(?:后继续[~～]?)?)", s)
                              for s in labels)
-        if "更新提示" in labels and restart_prompt:
-            choice = next((name for name in ("取消", "确认") if name in labels and name not in handled_updates), None)
+        restart_only = {"新版本已经准备好", "立即重启"} <= labels
+        if "更新提示" in labels and (restart_prompt or restart_only):
+            choices = ("取消", "确认", "立即重启") if restart_only else ("取消", "确认")
+            choice = next((name for name in choices if name in labels and name not in handled_updates), None)
             actions = [point for n in nodes if n.get("package") == PKG and label(n) == choice
                        and (point := center_of(box(n)))]
             if len(actions) == 1:
-                if choice == "确认":
+                if choice in ("确认", "立即重启"):
                     history = activity_history(phone)
                     candidates = {task for owner, activity, task in history if (owner, activity) == current}
                     if len(candidates) != 1:
@@ -734,6 +740,11 @@ def restore_taobao_ad_task(phone, log):
 
 def prepare_center(phone, log):
     pkg, current = phone.activity()
+    if not pkg and not current:
+        if not phone.awake():
+            raise RuntimeError("手机屏幕已休眠，请解锁手机后继续")
+        if "mInputRestricted=true" in phone.call("shell", "dumpsys", "window", "policy"):
+            raise RuntimeError("手机停在系统锁屏，请解锁手机后继续")
     if (pkg, current) == TAOBAO_AD and restore_taobao_ad_task(phone, log):
         pkg, current = phone.activity()
     if pkg == PKG and current in AD_LANDINGS and back_from_ad_web(phone, log, current):
@@ -764,11 +775,13 @@ def first_screen(phone, page):
     for swipes in range(1, 41):
         y, bottom = page.anchors["recommend"][1::2]
         near_top = bottom > y and page.top <= y < page.bottom
-        swipe_duration = 150 if not near_top and hot_viewport(phone, page) else 230
+        fast_swipe = not near_top and bool(hot_viewport(phone, page))
+        swipe_duration = 150 if fast_swipe else 230
         phone.input(CENTER, "swipe", phone.width//2, int(phone.height*.20),
                     phone.width//2, int(phone.height*.82), swipe_duration)
-        fast_swipes += swipe_duration == 150
-        time.sleep(.5)
+        fast_swipes += fast_swipe
+        if not fast_swipe:
+            time.sleep(.5)
         page = phone.page()
         if near_top and page.top <= page.anchors["recommend"][1] < page.bottom:
             if phone.log:
