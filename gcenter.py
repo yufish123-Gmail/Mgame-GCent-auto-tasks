@@ -180,8 +180,9 @@ class Phone:
         proc = subprocess.run(self.args + list(map(str, args)), capture_output=True, timeout=timeout)
         if proc.returncode:
             error = proc.stderr.decode("utf-8", errors="replace").strip()
-            if re.search(r"\b(?:no devices/emulators found|device (?:'[^']+' )?(?:not found|offline|unauthorized))\b",
-                         error):
+            if (error.casefold() in {"error: closed", "adb: error: closed", "adb.exe: error: closed"}
+                    or re.search(r"\b(?:no devices/emulators found|device (?:'[^']+' )?(?:not found|offline|unauthorized))\b",
+                                 error)):
                 raise AdbDeviceUnavailable(
                     f"ADB 设备不可用，请重新连接并解锁手机，确认 adb devices 显示 device 后重新运行 ({error})"
                 )
@@ -431,12 +432,15 @@ def return_to_center(phone, act):
                 handled_updates.add(choice)
                 time.sleep(1.5)
                 continue
-        buttons = [point for n in nodes if label(n) == "返回" and
+        buttons = [(point, resource) for n in nodes if label(n) == "返回" and
                    n.get("package") == PKG and n.get("clickable") == "true" and
-                   n.get("resource-id") in (PKG + ":id/hao", PKG + ":id/n3f") and
+                   (resource := n.get("resource-id")) in (PKG + ":id/hao", PKG + ":id/n3f") and
                    (point := center_of(box(n)))]
         if len(buttons) == 1 and phone.activity() == current:
-            phone.input(act, "tap", *buttons[0])
+            point, resource = buttons[0]
+            phone.input(act, "tap", *point)
+            if phone.log is not None:
+                phone.log("native_game_return", activity=act, resource_id=resource)
         elif phone.activity() == current:
             point = visual_button(phone, "game_return.png", (350, 0, 432, 85))
             if point:
@@ -820,7 +824,8 @@ def refresh_center(phone):
 def badge_result(phone, key, original, anchor=None, initial_page=None):
     last = None
     for attempt in range(3):
-        page = initial_page if attempt == 0 and initial_page is not None else phone.page()
+        reused = attempt == 0 and initial_page is not None
+        page = initial_page if reused else phone.page()
         cards = page.cards[key]
         matches = [c for c in cards if c.name == original.name]
         if matches:
@@ -831,10 +836,11 @@ def badge_result(phone, key, original, anchor=None, initial_page=None):
             evidence = "slot_replaced"
         else:
             evidence = "card_not_located"
-        if evidence == last and evidence in ("badge_removed", "slot_replaced"):
+        settled = evidence in ("badge_removed", "slot_replaced")
+        if evidence == last and settled:
             return evidence, page
         last = evidence
-        if attempt < 2:
+        if attempt < 2 and (reused or evidence != "badge_removed"):
             time.sleep(.6)
     evidence = last if last in ("still_marked", "card_not_located") else "unstable_page"
     return evidence, page
@@ -1169,7 +1175,8 @@ def main():
         evidence_events = ("screenshot", "screenshot_unavailable")
         if event in ("foreground_timer", "desktop_timer", "desktop_timer_finished", "desktop_timer_fallback",
                      "ad_closed", "ad_card_close_tapped", "ad_redirect_recovered", "ad_web_closed", "game_task_restored",
-                     "game_returned_early", "game_return_probe", "game_update_dismissed", "ad_web_toolbar_tapped",
+                     "game_returned_early", "game_return_probe", "native_game_return", "game_update_dismissed",
+                     "ad_web_toolbar_tapped",
                      *evidence_events):
             fields.update({k: v for k, v in context.items() if k in ("section", "game")})
         if event == "stopped":

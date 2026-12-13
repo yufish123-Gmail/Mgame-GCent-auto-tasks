@@ -183,6 +183,14 @@ class GameCenterTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ADB shell 失败，退出码 1"):
             phone.call("shell", "dumpsys", "activity", "activities")
 
+    @patch("gcenter.subprocess.run", return_value=subprocess.CompletedProcess([], 1, b"", b"error: closed\r\n"))
+    def test_adb_closed_channel_during_timer_probe_reports_disconnect(self, adb_run):
+        phone = object.__new__(g.Phone)
+        phone.args = ["adb", "-s", "test-device"]
+        with self.assertRaisesRegex(g.AdbDeviceUnavailable, "error: closed"):
+            phone.activity()
+        adb_run.assert_called_once()
+
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()
 
@@ -253,16 +261,35 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(g.badge_result(phone, "hot", original), ("badge_removed", page))
 
     @patch("gcenter.time.sleep")
-    def test_one_transient_clear_does_not_confirm(self, _sleep):
+    def test_one_transient_clear_does_not_confirm(self, sleep):
         marked = g.Page(home_tree())
         clear = g.Page(home_tree())
         clear.cards["hot"][0].coins = 0
         phone = Mock(width=1080)
         phone.page.side_effect = [marked, marked, clear]
         self.assertEqual(g.badge_result(phone, "hot", marked.cards["hot"][0]), ("unstable_page", clear))
+        self.assertEqual([entry.args for entry in sleep.call_args_list], [(.6,), (.6,)])
 
     @patch("gcenter.time.sleep")
-    def test_editor_replacement_requires_a_visible_slot(self, _sleep):
+    def test_fresh_cleared_badge_reads_twice_without_fixed_delay(self, sleep):
+        first, second = g.Page(home_tree()), g.Page(home_tree())
+        original = g.Page(home_tree()).cards["hot"][0]
+        first.cards["hot"][0].coins = second.cards["hot"][0].coins = 0
+        phone = Mock(width=1080)
+        phone.page.side_effect = [first, second]
+
+        self.assertEqual(g.badge_result(phone, "hot", original), ("badge_removed", second))
+        self.assertEqual(phone.page.call_count, 2)
+        sleep.assert_not_called()
+
+        phone.page.reset_mock()
+        phone.page.side_effect = [second]
+        self.assertEqual(g.badge_result(phone, "hot", original, initial_page=first), ("badge_removed", second))
+        phone.page.assert_called_once_with()
+        sleep.assert_called_once_with(.6)
+
+    @patch("gcenter.time.sleep")
+    def test_editor_replacement_requires_a_visible_slot(self, sleep):
         page = g.Page(home_tree())
         card = page.cards["editor"][0]
         old = g.Card("旧游戏", 80, 10, card.target, card.area, card.layout)
@@ -271,6 +298,7 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(g.badge_result(phone, "editor", old), ("card_not_located", page))
         old.target = card.target = (40, 400, 240, 480)
         self.assertEqual(g.badge_result(phone, "editor", old, page.anchors["editor"]), ("slot_replaced", page))
+        self.assertEqual(sleep.call_count, 3)
 
     @patch("gcenter.return_to_center")
     def test_resume_requires_game_and_center_in_same_task(self, back):
@@ -631,6 +659,7 @@ class GameCenterTests(unittest.TestCase):
         g.return_to_center(phone, g.GAME)
 
         phone.input.assert_called_once_with(g.GAME, "tap", 2308, 102)
+        phone.log.assert_any_call("native_game_return", activity=g.GAME, resource_id=g.PKG + ":id/n3f")
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.activity_history")
