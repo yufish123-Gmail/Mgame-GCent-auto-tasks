@@ -191,6 +191,32 @@ class GameCenterTests(unittest.TestCase):
             phone.activity()
         adb_run.assert_called_once()
 
+    def test_quiet_console_preserves_round_events_in_local_log(self):
+        def complete(_args, log, **_kwargs):
+            log("run_started")
+            log("section_started", section="hot")
+            log("open", section="hot", game="方块世界")
+            log("round_recovered", section="hot", game="方块世界")
+            log("run_completed", rounds=1)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with (
+                patch("gcenter.ROOT", root),
+                patch("gcenter.Phone", return_value=Mock()),
+                patch("gcenter.run", side_effect=complete),
+                patch("sys.argv", ["gcenter.py", "--execute", "--quiet"]),
+                patch.dict("sys.modules", msvcrt=SimpleNamespace(locking=Mock(), LK_NBLCK=1)),
+                patch("builtins.print") as printer,
+            ):
+                self.assertEqual(g.main(), 0)
+            logfile, = (root / "runs").glob("*.jsonl")
+            logged_events = [json.loads(line)["event"] for line in logfile.read_text(encoding="utf-8").splitlines()]
+
+        printed_events = [json.loads(entry.args[0])["event"] for entry in printer.call_args_list]
+        self.assertEqual(printed_events, ["run_started", "run_completed"])
+        self.assertEqual(logged_events, ["run_started", "section_started", "open", "round_recovered", "run_completed"])
+
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()
 
@@ -206,9 +232,9 @@ class GameCenterTests(unittest.TestCase):
                 patch("gcenter.ROOT", root),
                 patch("gcenter.Phone", return_value=phone),
                 patch("gcenter.run", side_effect=disconnect),
-                patch("sys.argv", ["gcenter.py", "--execute"]),
+                patch("sys.argv", ["gcenter.py", "--execute", "--quiet"]),
                 patch.dict("sys.modules", msvcrt=SimpleNamespace(locking=Mock(), LK_NBLCK=1)),
-                patch("builtins.print"),
+                patch("builtins.print") as printer,
             ):
                 self.assertEqual(g.main(), 2)
             logfile, = (root / "runs").glob("*.jsonl")
@@ -220,6 +246,7 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(stopped["section"], "editor")
         self.assertEqual(stopped["game"], "向方块开炮")
         self.assertEqual(screenshot["event"], "screenshot_unavailable")
+        self.assertEqual([json.loads(entry.args[0]) for entry in printer.call_args_list], [stopped, screenshot])
         phone.screenshot.assert_not_called()
 
     @patch("gcenter.time.sleep")

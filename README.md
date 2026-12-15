@@ -72,6 +72,12 @@ USB 重连后如果手机仍在系统锁屏，日志会提示先解锁。游戏�
 
 每次执行的记录位于 `runs/*.jsonl`。单轮中断或执行停止时，程序尝试在同目录保存现场 PNG。查看最后一个日志的末尾可确认本次执行的范围和结果。
 
+长时间执行时可加 `-Quiet`（Python 对应 `--quiet`）。控制台显示开始、完成或停机，以及停机截图结果。每轮计时、自动恢复、分区验收与截图记录仍写入本地日志。
+
+```powershell
+.\run.ps1 -Execute -Timing foreground -Quiet
+```
+
 ```powershell
 $latest = Get-ChildItem .\runs\*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
@@ -253,3 +259,9 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 北京时间 01:52:53 完成验收并返回首屏。26 张卡全部完成，剩余 0 张，金币净增 260。全程 57 分 19 秒，含 1 分 55 秒 USB 恢复间隔。重连后确认最后一张已清除标识，无需补跑。
 
 「捕鱼游戏王」在全量中触发了横屏原生返回，单轮退出由上一轮的 11.2 秒降至 5.0 秒。已结算卡片只读对照中，复查耗时中位数由 6.19 秒降至 5.54 秒，两种逻辑每次均独立读取两次。ADB 通道关闭纳入断连诊断，56 项离线测试通过。详细数据见 [Agent.md](Agent.md#2026-12-14-实机效率回测北京时间)。
+
+### 2026-12-15 真机回测
+
+北京时间 01:48:27 返回首屏，26 张卡均首轮确认，剩余 0 张，金币净增 260。全程 53 分 59 秒，较上轮少 3 分 20 秒。Agent 手动续跑、人工操作、USB 自动续跑均为 0 次，程序自动恢复广告跳转 8 次。
+
+新增 `-Quiet`，精简控制台输出并保留完整本地日志。57 项离线测试通过。分区耗时和恢复统计见 [Agent.md](Agent.md#2026-12-15-实机效率回测北京时间)。

@@ -1152,6 +1152,7 @@ def save_diagnostic(phone, logfile, state, index, log):
 def main():
     parser = argparse.ArgumentParser(description="美团游戏中心金币任务")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--quiet", action="store_true", help="控制台只显示起止和最终停机截图，仍保存完整日志")
     parser.add_argument("--serial")
     parser.add_argument("--section", choices=["all", *HEADERS], default="all")
     parser.add_argument("--timing", choices=["foreground", "desktop"], default="foreground",
@@ -1186,7 +1187,9 @@ def main():
         if event in ("confirmed", "unconfirmed", "section_checked"):
             context.pop("game", None)
         line = json.dumps(dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), event=event, **fields), ensure_ascii=False)
-        print(line, flush=True)
+        if (not args.quiet or event in ("run_started", "run_completed", "limit_reached", "stopped")
+                or (event in evidence_events and fields.get("state") == "stopped")):
+            print(line, flush=True)
         logfile.parent.mkdir(exist_ok=True)
         with logfile.open("a", encoding="utf-8") as out:
             out.write(line + "\n")

@@ -4,7 +4,8 @@ param(
     [ValidateRange(0,2147483647)][int]$Limit = 0,
     [string]$Serial,
     [string]$Python,
-    [ValidateSet('foreground','desktop')][string]$Timing = 'foreground'
+    [ValidateSet('foreground','desktop')][string]$Timing = 'foreground',
+    [switch]$Quiet
 )
 $ErrorActionPreference = 'Stop'
 $env:PYTHONIOENCODING = 'utf-8'
@@ -24,6 +25,7 @@ foreach ($candidate in $candidates) {
                    '--timing', $Timing.ToLowerInvariant())
     if ($Serial) { $arguments += @('--serial', $Serial) }
     if ($Execute) { $arguments += '--execute' }
+    if ($Quiet) { $arguments += '--quiet' }
     & $candidate @arguments
     exit $LASTEXITCODE
 }
