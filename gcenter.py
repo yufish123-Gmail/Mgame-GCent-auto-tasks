@@ -1,5 +1,6 @@
 """Drive visible Game Center controls on an authorized Android phone."""
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import json
 import os
@@ -1133,7 +1134,10 @@ def run(args, log, *, phone=None, diagnostic=None):
     if pending:
         raise RuntimeError(f"以下任务尚未确认结算 {sorted(pending)}")
     first_screen(phone, next_page)
-    log("run_completed", sections=sections, rounds=total, elapsed_seconds=round(time.monotonic() - started, 2))
+    elapsed_seconds = round(time.monotonic() - started, 2)
+    if diagnostic is not None:
+        diagnostic(phone, "completed")
+    log("run_completed", sections=sections, rounds=total, elapsed_seconds=elapsed_seconds)
 
 
 def save_diagnostic(phone, logfile, state, index, log):
@@ -1152,7 +1156,7 @@ def save_diagnostic(phone, logfile, state, index, log):
 def main():
     parser = argparse.ArgumentParser(description="美团游戏中心金币任务")
     parser.add_argument("--execute", action="store_true")
-    parser.add_argument("--quiet", action="store_true", help="控制台只显示起止和最终停机截图，仍保存完整日志")
+    parser.add_argument("--quiet", action="store_true", help="控制台只显示起止、执行摘要和结果截图，仍保存完整日志")
     parser.add_argument("--serial")
     parser.add_argument("--section", choices=["all", *HEADERS], default="all")
     parser.add_argument("--timing", choices=["foreground", "desktop"], default="foreground",
@@ -1163,11 +1167,26 @@ def main():
         parser.error("--limit 必须大于等于 0")
     logfile = ROOT / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.jsonl"
     context = {}
+    confirmed_cards = set()
+    automatic_actions = Counter()
+    tracked_events = {"ad_redirect_recovered", "game_update_dismissed", "retry_refresh", "round_recovered"}
     diagnostics = 0
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ET.ParseError, ValueError,
               subprocess.CalledProcessError)
 
     def log(event, **fields):
+        if event == "confirmed":
+            confirmed_cards.add((fields["section"], fields["game"]))
+        elif event == "open" and fields.get("attempt", 1) > 1:
+            automatic_actions["retry_rounds"] += 1
+        elif event in tracked_events:
+            automatic_actions[event] += 1
+
+        terminal = event in ("run_completed", "limit_reached", "stopped")
+        if terminal:
+            fields["confirmed_by_section"] = dict(Counter(section for section, _ in sorted(confirmed_cards)))
+            fields["automatic_actions"] = dict(automatic_actions)
+            fields["log_file"] = logfile.relative_to(ROOT).as_posix()
         if event in ("section_started", "pending_section_started"):
             context.clear()
             context["section"] = fields["section"]
@@ -1187,8 +1206,8 @@ def main():
         if event in ("confirmed", "unconfirmed", "section_checked"):
             context.pop("game", None)
         line = json.dumps(dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), event=event, **fields), ensure_ascii=False)
-        if (not args.quiet or event in ("run_started", "run_completed", "limit_reached", "stopped")
-                or (event in evidence_events and fields.get("state") == "stopped")):
+        if (not args.quiet or event == "run_started" or terminal
+                or (event in evidence_events and fields.get("state") in {"completed", "stopped"})):
             print(line, flush=True)
         logfile.parent.mkdir(exist_ok=True)
         with logfile.open("a", encoding="utf-8") as out:

@@ -6,7 +6,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import gcenter as g
 
@@ -195,9 +195,13 @@ class GameCenterTests(unittest.TestCase):
         def complete(_args, log, **_kwargs):
             log("run_started")
             log("section_started", section="hot")
-            log("open", section="hot", game="方块世界")
+            log("open", section="hot", game="方块世界", attempt=2)
             log("round_recovered", section="hot", game="方块世界")
-            log("run_completed", rounds=1)
+            log("ad_redirect_recovered")
+            log("confirmed", section="hot", game="方块世界", badge_removed=True)
+            log("confirmed", section="hot", game="方块世界", badge_removed=True)
+            log("screenshot", state="completed", file="completed.png")
+            log("run_completed", rounds=2)
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -213,9 +217,17 @@ class GameCenterTests(unittest.TestCase):
             logfile, = (root / "runs").glob("*.jsonl")
             logged_events = [json.loads(line)["event"] for line in logfile.read_text(encoding="utf-8").splitlines()]
 
-        printed_events = [json.loads(entry.args[0])["event"] for entry in printer.call_args_list]
-        self.assertEqual(printed_events, ["run_started", "run_completed"])
-        self.assertEqual(logged_events, ["run_started", "section_started", "open", "round_recovered", "run_completed"])
+        printed = [json.loads(entry.args[0]) for entry in printer.call_args_list]
+        self.assertEqual([entry["event"] for entry in printed], ["run_started", "screenshot", "run_completed"])
+        self.assertEqual(logged_events, ["run_started", "section_started", "open", "round_recovered",
+                                         "ad_redirect_recovered", "confirmed", "confirmed", "screenshot",
+                                         "run_completed"])
+        completed = printed[-1]
+        self.assertEqual(completed["rounds"], 2)
+        self.assertEqual(completed["confirmed_by_section"], {"hot": 1})
+        self.assertEqual(completed["automatic_actions"],
+                         {"retry_rounds": 1, "round_recovered": 1, "ad_redirect_recovered": 1})
+        self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
 
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()
@@ -934,7 +946,7 @@ class GameCenterTests(unittest.TestCase):
         diagnostic = Mock()
         g.run(args, lambda event, **fields: events.append((event, fields)), diagnostic=diagnostic)
         self.assertEqual(prepare.call_count, 2)
-        diagnostic.assert_called_once_with(phone, "round_interrupted")
+        self.assertEqual(diagnostic.call_args_list, [call(phone, "round_interrupted"), call(phone, "completed")])
         self.assertEqual(phone.page.call_count, 4)
         self.assertEqual(play.call_count, 1)
         self.assertEqual([fields["attempt"] for event, fields in events if event == "open"], [1, 2])

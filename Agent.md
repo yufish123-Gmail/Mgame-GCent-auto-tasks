@@ -3,7 +3,7 @@
 ## 复测与排查
 
 - 手机通过 ADB 连接并停在游戏中心。先用 `./run.ps1` 只读预览，再用 `./run.ps1 -Execute -Timing foreground` 执行。仅复查热门时，追加 `-Section hot`。
-- 从日志核对每区的 `section_checked`。三个区域的 `still_marked` 与 `unresolved` 均为空且程序记录 `run_completed` 时，才算全量验收通过。记录最后确认、分页验收、返回首屏三个时刻，区分任务执行和后续测速。
+- 先看 `run_completed` 的 `confirmed_by_section`、`automatic_actions` 和首屏截图。需要详细复查时，通过 `log_file` 查每区的 `section_checked` 以及后续 `pending_section_checked`。三域验收后程序才会返回首屏并记录 `run_completed`。
 - 白屏时对照 `launch_recovery_refresh`、`stopped` 与对应截图。普通返回无法重进时，重新打开美团再续跑，程序按当前金币标识决定剩余卡片。连续启动超时保护目前通过离线测试，正式热门入口已通过实机复测。
 - 文中的 `runs/` 路径指实测电脑上的日志、截图和对比数据。
 
@@ -24,6 +24,8 @@ Agent 手动续跑 0 次，人工手机操作 0 次，USB 自动续跑 0 次。�
 结算后首屏余额缩写为「1万」，附加截图脚本因无法读取精确整数而报错。任务程序此前已记录 `run_completed`，三个区域验收通过。转到金币明细核对，余额为 10,024，较起始余额净增 400。运行区间可核对的流水共 370，其中 26 笔 +10 与任务卡一致，另外 110 记为「游戏任务奖励」。余额增量与已核对流水还差 30，具体来源未确认。明细核对后回到首屏，三个区域的奖励标识均为空。
 
 本地证据为 `runs/20261216-004911-41556.jsonl`、`runs/20261216-before-center.png`、`runs/20261216-final-center.png`、`runs/20261216-coins-detail.png` 和 `runs/20261216-coins-aggregate.json`。57 项离线回归测试通过。
+
+回测后新增终态摘要。按区域和卡名去重计算逐张确认数，用 `retry_rounds` 标记再次打开的轮次，并计入广告跳转恢复、更新提示处理、重进复查和中断轮恢复。完成截图在返回首屏后保存，截图失败时保留验收结果并记录 `screenshot_unavailable`。终态输出和截图分支已通过离线测试。
 
 ## 2026-12-15 实机效率回测（北京时间）
 
