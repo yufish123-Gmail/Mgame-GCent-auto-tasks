@@ -90,6 +90,7 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 | `launch_recovery_refresh` | 连续两轮未离开游戏中心后尝试重进，`reopened` 记录是否成功。 |
 | `reveal_refresh` | 小编精选横向卡片连续两次滚动后位置相同，触发重进。日志包含卡名和重进结果。 |
 | `ad_closed` | 关闭插屏后的剩余前台计时为 `remaining`，此次处理耗时为 `handling_seconds`。 |
+| `ad_redirect_recovered` | 从广告跳转切回已确认的美团任务栈。`ready_early` 记录游戏或游戏中心是否提前回到前台。 |
 | `ad_card_close_tapped` | 在 Sigmob 卡片式插屏中识别到与「反馈」同行的关闭键并点击。 |
 | `ad_web_toolbar_tapped`、`game_update_dismissed` | 记录实际使用的广告页顶栏或游戏更新控件。 |
 | `desktop_timer`、`desktop_timer_finished` | 已确认进入桌面开始等待，以及等待结束并恢复原游戏任务。完成事件记录实际等待秒数。 |
@@ -271,5 +272,11 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 `-Quiet` 单进程在北京时间 01:47:32 完成验收。26 张卡全部完成，剩余 0 张。全程 58 分 21 秒，比上轮多 4 分 22 秒，包含 1 轮自动补跑。Agent 手动续跑、人工手机操作、USB 自动续跑均为 0 次。
 
 游戏中心首屏余额达到一万后会显示缩写。精确余额请在金币明细页核对，结合 `run_completed` 和各区域的 `section_checked` 确认任务结算。分区耗时、恢复事件及余额证据见 [Agent.md](Agent.md#2026-12-16-实机效率回测北京时间)。
+
+### 2026-12-17 真机回测
+
+北京时间 02:07:56 返回首屏，26 张卡全部结算，剩余 0 张。单进程用时 1 小时 04 分 55 秒，比上轮多 6 分 34 秒。流水入账 295 金币，其中 260 与卡片标示相符。Agent 手动续跑、人工手机操作、USB 自动续跑均为 0 次。
+
+本轮自动补跑 3 轮，广告跳转恢复 64 次。新增切回任务栈后提前核对游戏前台的分支，通过离线回归。58 项测试通过。分区耗时、余额证据和验证范围见 [Agent.md](Agent.md#2026-12-17-实机效率回测北京时间)。
 
 回测后将逐张确认、自动补跑、恢复统计和首屏截图加入终态输出。次轮可直接从摘要核对确认卡片与打开轮次。57 项离线测试通过。

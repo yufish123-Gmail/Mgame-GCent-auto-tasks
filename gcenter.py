@@ -496,8 +496,16 @@ def close_interstitial(phone, current, log=None):
                 return False
             task = tasks.pop()
         phone.call("shell", "am", "task", "focus", task)
+        settle_by = time.monotonic() + .7
+        time.sleep(.25)
+        foreground = phone.activity()
+        ready = foreground[0] == PKG and (is_game(foreground[1]) or foreground[1] == CENTER)
+        if not ready:
+            remaining = settle_by - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
         if log:
-            log("ad_redirect_recovered", activity=activity, redirect_package=package)
+            log("ad_redirect_recovered", activity=activity, redirect_package=package, ready_early=ready)
         return True
 
     for _ in range(8):
@@ -505,9 +513,11 @@ def close_interstitial(phone, current, log=None):
         if foreground != current:
             if foreground[0] == PKG:
                 return True
-            if foreground[0] and not restore_redirect(foreground[0]):
-                return False
-            time.sleep(.7)
+            if foreground[0]:
+                if not restore_redirect(foreground[0]):
+                    return False
+            else:
+                time.sleep(.7)
             continue
         point = card_close = None
         try:
@@ -545,7 +555,6 @@ def close_interstitial(phone, current, log=None):
                 if pkg and pkg != PKG:
                     if not restore_redirect(pkg):
                         return False
-                    time.sleep(.7)
                     break
         else:
             time.sleep(.7)

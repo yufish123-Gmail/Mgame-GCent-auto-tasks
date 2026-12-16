@@ -562,14 +562,34 @@ class GameCenterTests(unittest.TestCase):
         button = node(tree, "关闭", bounds="[828,644][894,689]")
         button.attrib.update({"package": g.PKG, "resource-id": "tobid:id/tobid_interstitial_skip_text"})
         phone.tree.return_value = tree
-        phone.activity.side_effect = [current, external, external, current, current, (g.PKG, g.GAME)]
+        phone.activity.side_effect = [current, external, external, current, current, current, (g.PKG, g.GAME)]
         log = Mock()
-        self.assertTrue(g.close_interstitial(phone, current, log))
+        with patch("gcenter.time.monotonic", side_effect=[10.0, 10.25]):
+            self.assertTrue(g.close_interstitial(phone, current, log))
+        self.assertAlmostEqual(sum(wait.args[0] for wait in _sleep.call_args_list[:2]), .7)
         visual.assert_not_called()
         phone.call.assert_any_call("shell", "am", "task", "focus", "548")
         sent = [call.args for call in phone.call.call_args_list if call.args[:2] == ("shell", "input")]
         self.assertEqual(sent, [("shell", "input", "tap", 861, 666)])
-        log.assert_called_once_with("ad_redirect_recovered", activity=ad, redirect_package=external[0])
+        log.assert_called_once_with("ad_redirect_recovered", activity=ad, redirect_package=external[0], ready_early=False)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.activity_history")
+    def test_ad_redirect_skips_remaining_settle_wait_after_game_returns(self, history, sleep):
+        phone = Mock()
+        ad = g.SIGMOB_TRANSPARENT
+        game = (g.PKG, g.GAME)
+        external = ("com.taobao.taobao", "com.taobao.tao.TBMainActivity")
+        phone.activity.side_effect = [external, game, game]
+        history.return_value = [(g.PKG, ad, "42")]
+        log = Mock()
+
+        self.assertTrue(g.close_interstitial(phone, (g.PKG, ad), log))
+
+        phone.call.assert_called_once_with("shell", "am", "task", "focus", "42")
+        sleep.assert_called_once_with(.25)
+        phone.tree.assert_not_called()
+        log.assert_called_once_with("ad_redirect_recovered", activity=ad, redirect_package=external[0], ready_early=True)
 
     @patch("gcenter.time.sleep")
     @patch("gcenter.close_interstitial", return_value=True)
