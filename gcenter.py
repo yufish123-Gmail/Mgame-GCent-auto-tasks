@@ -1178,24 +1178,46 @@ def main():
     context = {}
     confirmed_cards = set()
     automatic_actions = Counter()
+    sections_checked = {}
+    timing_totals = Counter()
+    completion_screenshot = None
+    statuses = {"run_started": "running", "run_completed": "completed", "limit_reached": "limited", "stopped": "stopped"}
     tracked_events = {"ad_redirect_recovered", "game_update_dismissed", "retry_refresh", "round_recovered"}
     diagnostics = 0
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ET.ParseError, ValueError,
               subprocess.CalledProcessError)
 
     def log(event, **fields):
+        nonlocal completion_screenshot
         if event == "confirmed":
             confirmed_cards.add((fields["section"], fields["game"]))
         elif event == "open" and fields.get("attempt", 1) > 1:
             automatic_actions["retry_rounds"] += 1
         elif event in tracked_events:
             automatic_actions[event] += 1
+        elif event in {"section_checked", "pending_section_checked"}:
+            section_result = sections_checked.setdefault(fields["section"], {})
+            section_result.update(still_marked=len(fields["still_marked"]), unresolved=len(fields["unresolved"]))
+            if "elapsed_seconds" in fields:
+                section_result["elapsed_seconds"] = fields["elapsed_seconds"]
+        elif event == "ad_closed" and "handling_seconds" in fields:
+            timing_totals["ad_handling_seconds"] += fields["handling_seconds"]
+        elif event == "round_timing" and "verify_seconds" in fields:
+            timing_totals["reward_verification_seconds"] += fields["verify_seconds"]
+        elif event == "screenshot" and fields.get("state") == "completed":
+            completion_screenshot = fields["file"]
 
-        terminal = event in ("run_completed", "limit_reached", "stopped")
+        if event in statuses:
+            fields["status"] = statuses[event]
+            fields["log_file"] = logfile.relative_to(ROOT).as_posix()
+        terminal = event in {"run_completed", "limit_reached", "stopped"}
         if terminal:
             fields["confirmed_by_section"] = dict(Counter(section for section, _ in sorted(confirmed_cards)))
             fields["automatic_actions"] = dict(automatic_actions)
-            fields["log_file"] = logfile.relative_to(ROOT).as_posix()
+            fields["sections_checked"] = sections_checked
+            fields["timing_totals"] = {name: round(seconds, 2) for name, seconds in timing_totals.items()}
+            if completion_screenshot is not None:
+                fields["completion_screenshot"] = completion_screenshot
         if event in ("section_started", "pending_section_started"):
             context.clear()
             context["section"] = fields["section"]
@@ -1215,12 +1237,12 @@ def main():
         if event in ("confirmed", "unconfirmed", "section_checked"):
             context.pop("game", None)
         line = json.dumps(dict(time=time.strftime("%Y-%m-%d %H:%M:%S"), event=event, **fields), ensure_ascii=False)
-        if (not args.quiet or event == "run_started" or terminal
-                or (event in evidence_events and fields.get("state") in {"completed", "stopped"})):
-            print(line, flush=True)
         logfile.parent.mkdir(exist_ok=True)
         with logfile.open("a", encoding="utf-8") as out:
             out.write(line + "\n")
+        if (not args.quiet or event in statuses
+                or (event in evidence_events and fields.get("state") in {"completed", "stopped"})):
+            print(line, flush=True)
 
     def diagnose(phone, state):
         nonlocal diagnostics

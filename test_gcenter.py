@@ -198,8 +198,12 @@ class GameCenterTests(unittest.TestCase):
             log("open", section="hot", game="方块世界", attempt=2)
             log("round_recovered", section="hot", game="方块世界")
             log("ad_redirect_recovered")
+            log("ad_closed", handling_seconds=5.25)
+            log("ad_closed", handling_seconds=1.25)
+            log("round_timing", verify_seconds=6.1)
             log("confirmed", section="hot", game="方块世界", badge_removed=True)
             log("confirmed", section="hot", game="方块世界", badge_removed=True)
+            log("section_checked", section="hot", still_marked=[], unresolved={}, elapsed_seconds=45.0)
             log("screenshot", state="completed", file="completed.png")
             log("run_completed", rounds=2)
 
@@ -220,14 +224,20 @@ class GameCenterTests(unittest.TestCase):
         printed = [json.loads(entry.args[0]) for entry in printer.call_args_list]
         self.assertEqual([entry["event"] for entry in printed], ["run_started", "screenshot", "run_completed"])
         self.assertEqual(logged_events, ["run_started", "section_started", "open", "round_recovered",
-                                         "ad_redirect_recovered", "confirmed", "confirmed", "screenshot",
-                                         "run_completed"])
+                                         "ad_redirect_recovered", "ad_closed", "ad_closed", "round_timing",
+                                         "confirmed", "confirmed", "section_checked", "screenshot", "run_completed"])
         completed = printed[-1]
+        self.assertEqual(printed[0]["status"], "running")
+        self.assertEqual(printed[0]["log_file"], f"runs/{logfile.name}")
+        self.assertEqual(completed["status"], "completed")
         self.assertEqual(completed["rounds"], 2)
         self.assertEqual(completed["confirmed_by_section"], {"hot": 1})
         self.assertEqual(completed["automatic_actions"],
                          {"retry_rounds": 1, "round_recovered": 1, "ad_redirect_recovered": 1})
         self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
+        self.assertEqual(completed["completion_screenshot"], "completed.png")
+        self.assertEqual(completed["sections_checked"], {"hot": {"still_marked": 0, "unresolved": 0, "elapsed_seconds": 45.0}})
+        self.assertEqual(completed["timing_totals"], {"ad_handling_seconds": 6.5, "reward_verification_seconds": 6.1})
 
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()

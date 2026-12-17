@@ -74,6 +74,8 @@ USB 重连后如果手机仍在系统锁屏，日志会提示先解锁。游戏�
 
 长时间执行时可加 `-Quiet`（Python 对应 `--quiet`）。控制台显示起止、完成或停机截图，以及终态摘要。摘要中的 `confirmed_by_section` 统计每区逐张确认的卡片，`rounds` 包含重复打开的轮次，`automatic_actions` 汇总补跑和恢复。每轮记录仍写入 `log_file` 指向的本地日志。
 
+启动行给出 `status` 和日志路径。结束摘要包含 `sections_checked` 的分区验收结果、`timing_totals` 的插屏处理及奖励核对耗时、`completion_screenshot` 的首屏截图。运行中可按日志末条事件查看状态。
+
 ```powershell
 .\run.ps1 -Execute -Timing foreground -Quiet
 ```
