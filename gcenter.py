@@ -1177,6 +1177,7 @@ def main():
     logfile = ROOT / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.jsonl"
     context = {}
     confirmed_cards = set()
+    listed_coins = {}
     automatic_actions = Counter()
     sections_checked = {}
     timing_totals = Counter()
@@ -1191,8 +1192,11 @@ def main():
         nonlocal completion_screenshot
         if event == "confirmed":
             confirmed_cards.add((fields["section"], fields["game"]))
-        elif event == "open" and fields.get("attempt", 1) > 1:
-            automatic_actions["retry_rounds"] += 1
+        elif event == "open":
+            if "coins" in fields:
+                listed_coins.setdefault((fields["section"], fields["game"]), fields["coins"])
+            if fields.get("attempt", 1) > 1:
+                automatic_actions["retry_rounds"] += 1
         elif event in tracked_events:
             automatic_actions[event] += 1
         elif event in {"section_checked", "pending_section_checked"}:
@@ -1210,9 +1214,14 @@ def main():
         if event in statuses:
             fields["status"] = statuses[event]
             fields["log_file"] = logfile.relative_to(ROOT).as_posix()
+        if event == "run_started":
+            fields["quiet"] = args.quiet
         terminal = event in {"run_completed", "limit_reached", "stopped"}
         if terminal:
             fields["confirmed_by_section"] = dict(Counter(section for section, _ in sorted(confirmed_cards)))
+            confirmed_with_value = confirmed_cards & listed_coins.keys()
+            fields["confirmed_cards_with_listed_coins"] = len(confirmed_with_value)
+            fields["confirmed_listed_coins"] = sum(listed_coins[card] for card in confirmed_with_value)
             fields["automatic_actions"] = dict(automatic_actions)
             fields["sections_checked"] = sections_checked
             fields["timing_totals"] = {name: round(seconds, 2) for name, seconds in timing_totals.items()}

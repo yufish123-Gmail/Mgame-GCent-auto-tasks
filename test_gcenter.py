@@ -195,7 +195,7 @@ class GameCenterTests(unittest.TestCase):
         def complete(_args, log, **_kwargs):
             log("run_started")
             log("section_started", section="hot")
-            log("open", section="hot", game="方块世界", attempt=2)
+            log("open", section="hot", game="方块世界", attempt=2, coins=10)
             log("round_recovered", section="hot", game="方块世界")
             log("ad_redirect_recovered")
             log("ad_closed", handling_seconds=5.25)
@@ -228,10 +228,13 @@ class GameCenterTests(unittest.TestCase):
                                          "confirmed", "confirmed", "section_checked", "screenshot", "run_completed"])
         completed = printed[-1]
         self.assertEqual(printed[0]["status"], "running")
+        self.assertTrue(printed[0]["quiet"])
         self.assertEqual(printed[0]["log_file"], f"runs/{logfile.name}")
         self.assertEqual(completed["status"], "completed")
         self.assertEqual(completed["rounds"], 2)
         self.assertEqual(completed["confirmed_by_section"], {"hot": 1})
+        self.assertEqual(completed["confirmed_cards_with_listed_coins"], 1)
+        self.assertEqual(completed["confirmed_listed_coins"], 10)
         self.assertEqual(completed["automatic_actions"],
                          {"retry_rounds": 1, "round_recovered": 1, "ad_redirect_recovered": 1})
         self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
