@@ -198,6 +198,7 @@ class GameCenterTests(unittest.TestCase):
             log("open", section="hot", game="方块世界", attempt=2, coins=10)
             log("round_recovered", section="hot", game="方块世界")
             log("ad_redirect_recovered")
+            log("game_task_restored", redirect_package="example.redirect", remaining=30.0)
             log("ad_closed", handling_seconds=5.25)
             log("ad_closed", handling_seconds=1.25)
             log("round_timing", verify_seconds=6.1)
@@ -224,7 +225,8 @@ class GameCenterTests(unittest.TestCase):
         printed = [json.loads(entry.args[0]) for entry in printer.call_args_list]
         self.assertEqual([entry["event"] for entry in printed], ["run_started", "screenshot", "run_completed"])
         self.assertEqual(logged_events, ["run_started", "section_started", "open", "round_recovered",
-                                         "ad_redirect_recovered", "ad_closed", "ad_closed", "round_timing",
+                                         "ad_redirect_recovered", "game_task_restored", "ad_closed", "ad_closed",
+                                         "round_timing",
                                          "confirmed", "confirmed", "section_checked", "screenshot", "run_completed"])
         completed = printed[-1]
         self.assertEqual(printed[0]["status"], "running")
@@ -236,7 +238,8 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(completed["confirmed_cards_with_listed_coins"], 1)
         self.assertEqual(completed["confirmed_listed_coins"], 10)
         self.assertEqual(completed["automatic_actions"],
-                         {"retry_rounds": 1, "round_recovered": 1, "ad_redirect_recovered": 1})
+                         {"retry_rounds": 1, "round_recovered": 1,
+                          "ad_redirect_recovered": 1, "game_task_restored": 1})
         self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
         self.assertEqual(completed["completion_screenshot"], "completed.png")
         self.assertEqual(completed["sections_checked"], {"hot": {"still_marked": 0, "unresolved": 0, "elapsed_seconds": 45.0}})
