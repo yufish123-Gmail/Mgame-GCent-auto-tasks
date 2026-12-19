@@ -404,6 +404,33 @@ class GameCenterTests(unittest.TestCase):
     @patch("gcenter.time.sleep")
     @patch("gcenter.return_to_center")
     @patch("gcenter.activity_history")
+    def test_resume_from_wechat_requires_the_nested_ad_in_one_task(self, history, back, _sleep):
+        phone = Mock()
+        log = Mock()
+        ad = "com.windmill.sdk.widget.InterstitialView_4012001"
+        chain = [(g.PKG, activity, "272") for activity in (g.AD_SCREEN, ad, g.GAME, g.CENTER)]
+        duplicate = [(owner, activity, "273") for owner, activity, _ in chain]
+        phone.activity.return_value = g.WECHAT_AD
+        for invalid_history in (chain[1:], chain[:-1], chain + duplicate):
+            with self.subTest(stack=invalid_history):
+                history.return_value = invalid_history
+                with self.assertRaisesRegex(RuntimeError, "请打开游戏中心首页"):
+                    g.prepare_center(phone, log)
+        phone.call.assert_not_called()
+        phone.input.assert_not_called()
+
+        history.side_effect = [chain, chain, chain[1:]]
+        phone.activity.side_effect = [g.WECHAT_AD, g.WECHAT_AD, (g.PKG, g.AD_SCREEN),
+                                      (g.PKG, ad), (g.PKG, ad)]
+        self.assertIs(g.prepare_center(phone, log), phone.page.return_value)
+        phone.call.assert_called_once_with("shell", "am", "task", "focus", "272")
+        phone.input.assert_called_once_with(g.AD_SCREEN, "keyevent", "KEYCODE_BACK")
+        log.assert_any_call("resume_from_wechat_ad", activity=g.AD_SCREEN)
+        back.assert_called_once_with(phone, g.GAME)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.return_to_center")
+    @patch("gcenter.activity_history")
     def test_resume_rechecks_a_just_closed_interstitial_before_returning(self, history, back, sleep):
         phone = Mock()
         phone.activity.return_value = (g.PKG, g.GAME)

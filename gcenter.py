@@ -22,6 +22,7 @@ SIGMOB_TRANSPARENT = "com.sigmob.sdk.base.common.PortraitTransparentAdActivity"
 AD_TAKEOUT = "com.sankuai.waimai.business.knb.TakeoutKNBWebActivity"
 AD_MINIAPP = "com.meituan.msc.modules.container.MSCActivity"
 TAOBAO_AD = ("com.taobao.taobao", "com.taobao.themis.container.app.TMSActivity")
+WECHAT_AD = ("com.tencent.mm", "com.tencent.mm.plugin.webview.ui.tools.CustomSchemeEntryMMWebViewUI")
 WEB_AD_PAGES = {AD_WEB, AD_TAKEOUT}
 AD_LANDINGS = WEB_AD_PAGES | {AD_SCREEN, AD_MINIAPP}
 VERIFICATION = "com.meituan.android.yoda.activity.YodaRouterTransparentActivity"
@@ -735,20 +736,29 @@ def play_seconds(phone, act, duration, log, timing=None):
             previous = time.monotonic()
 
 
-def restore_taobao_ad_task(phone, log):
+def restore_external_ad_task(phone, log, external):
     chains = {}
     for owner, activity, task in activity_history(phone):
         chains.setdefault(task, []).append((owner, activity))
-    matches = [task for task, chain in chains.items()
-               if len(chain) >= 3 and chain[2] == (PKG, CENTER)
-               and chain[0][0] == PKG and is_interstitial(chain[0][1])
-               and chain[1][0] == PKG and is_game(chain[1][1])]
-    if len(matches) != 1 or phone.activity() != TAOBAO_AD:
+    matches = []
+    for task, chain in chains.items():
+        # The WeChat landing leaves the Sigmob page above the original interstitial.
+        ad_chain = chain
+        if external == WECHAT_AD:
+            if chain[0] != (PKG, AD_SCREEN):
+                continue
+            ad_chain = chain[1:]
+        if (len(ad_chain) >= 3 and ad_chain[2] == (PKG, CENTER)
+                and ad_chain[0][0] == PKG and is_interstitial(ad_chain[0][1])
+                and ad_chain[1][0] == PKG and is_game(ad_chain[1][1])):
+            matches.append(task)
+    if len(matches) != 1 or phone.activity() != external:
         return False
     task, = matches
     phone.call("shell", "am", "task", "focus", task)
     time.sleep(.8)
-    log("resume_from_taobao_ad", activity=chains[task][0][1])
+    event = "resume_from_wechat_ad" if external == WECHAT_AD else "resume_from_taobao_ad"
+    log(event, activity=chains[task][0][1])
     return True
 
 
@@ -759,7 +769,7 @@ def prepare_center(phone, log):
             raise RuntimeError("手机屏幕已休眠，请解锁手机后继续")
         if "mInputRestricted=true" in phone.call("shell", "dumpsys", "window", "policy"):
             raise RuntimeError("手机停在系统锁屏，请解锁手机后继续")
-    if (pkg, current) == TAOBAO_AD and restore_taobao_ad_task(phone, log):
+    if (pkg, current) in (TAOBAO_AD, WECHAT_AD) and restore_external_ad_task(phone, log, (pkg, current)):
         pkg, current = phone.activity()
     if pkg == PKG and current in AD_LANDINGS and back_from_ad_web(phone, log, current):
         pkg, current = phone.activity()
@@ -1185,6 +1195,7 @@ def main():
     statuses = {"run_started": "running", "run_completed": "completed", "limit_reached": "limited", "stopped": "stopped"}
     tracked_events = {
         "ad_redirect_recovered", "game_task_restored", "game_update_dismissed", "retry_refresh", "round_recovered",
+        "resume_from_wechat_ad",
     }
     diagnostics = 0
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ET.ParseError, ValueError,
