@@ -4,7 +4,7 @@
 
 - 启动日志记录 `quiet` 模式。终态的 `confirmed_listed_coins` 按已确认卡片的标示金币去重统计，结合 `confirmed_cards_with_listed_coins` 核对覆盖范围。实际入账以余额变动或流水为准。
 
-- 静默执行时根据启动行的 `log_file` 查运行状态。终态的 `sections_checked` 汇总每个已验收区的标识、未结算数和分区耗时，`timing_totals` 汇总插屏处理和奖励核对，首屏截图见 `completion_screenshot`。
+- 静默执行时根据启动行的 `log_file` 查运行状态。终态的 `sections_checked` 汇总已验收区的标识、未结算数、实际耗时、计划计时和翻页次数。`timing_totals` 汇总插屏处理和奖励核对，首屏截图见 `completion_screenshot`。
 
 - 手机通过 ADB 连接并停在游戏中心。先用 `./run.ps1` 只读预览，再用 `./run.ps1 -Execute -Timing foreground` 执行。仅复查热门时，追加 `-Section hot`。
 - 先看 `run_completed` 的 `confirmed_by_section`、`automatic_actions` 和首屏截图。需要详细复查时，通过 `log_file` 查每区的 `section_checked` 以及后续 `pending_section_checked`。三域验收后程序才会返回首屏并记录 `run_completed`。

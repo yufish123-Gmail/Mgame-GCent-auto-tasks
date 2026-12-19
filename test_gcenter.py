@@ -204,7 +204,8 @@ class GameCenterTests(unittest.TestCase):
             log("round_timing", verify_seconds=6.1)
             log("confirmed", section="hot", game="方块世界", badge_removed=True)
             log("confirmed", section="hot", game="方块世界", badge_removed=True)
-            log("section_checked", section="hot", still_marked=[], unresolved={}, elapsed_seconds=45.0)
+            log("section_checked", section="hot", still_marked=[], unresolved={}, elapsed_seconds=45.0,
+                planned_foreground_seconds=41, planned_desktop_seconds=0, scrolls=2)
             log("screenshot", state="completed", file="completed.png")
             log("run_completed", rounds=2)
 
@@ -242,7 +243,10 @@ class GameCenterTests(unittest.TestCase):
                           "ad_redirect_recovered": 1, "game_task_restored": 1})
         self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
         self.assertEqual(completed["completion_screenshot"], "completed.png")
-        self.assertEqual(completed["sections_checked"], {"hot": {"still_marked": 0, "unresolved": 0, "elapsed_seconds": 45.0}})
+        self.assertEqual(completed["sections_checked"], {"hot": {
+            "still_marked": 0, "unresolved": 0, "elapsed_seconds": 45.0, "planned_foreground_seconds": 41,
+            "planned_desktop_seconds": 0, "scrolls": 2,
+        }})
         self.assertEqual(completed["timing_totals"], {"ad_handling_seconds": 6.5, "reward_verification_seconds": 6.1})
 
     def test_disconnect_records_last_round_without_attempting_screenshot(self):

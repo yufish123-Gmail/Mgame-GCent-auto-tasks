@@ -1204,8 +1204,9 @@ def main():
         elif event in {"section_checked", "pending_section_checked"}:
             section_result = sections_checked.setdefault(fields["section"], {})
             section_result.update(still_marked=len(fields["still_marked"]), unresolved=len(fields["unresolved"]))
-            if "elapsed_seconds" in fields:
-                section_result["elapsed_seconds"] = fields["elapsed_seconds"]
+            for metric in ("elapsed_seconds", "planned_foreground_seconds", "planned_desktop_seconds", "scrolls"):
+                if metric in fields:
+                    section_result[metric] = fields[metric]
         elif event == "ad_closed" and "handling_seconds" in fields:
             timing_totals["ad_handling_seconds"] += fields["handling_seconds"]
         elif event == "round_timing" and "verify_seconds" in fields:
