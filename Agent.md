@@ -8,6 +8,7 @@
 
 - 手机通过 ADB 连接并停在游戏中心。先用 `./run.ps1` 只读预览，再用 `./run.ps1 -Execute -Timing foreground` 执行。仅复查热门时，追加 `-Section hot`。
 - 先看 `run_completed` 的 `confirmed_by_section`、`automatic_actions` 和首屏截图。需要详细复查时，通过 `log_file` 查每区的 `section_checked` 以及后续 `pending_section_checked`。三域验收后程序才会返回首屏并记录 `run_completed`。
+- `automatic_actions_by_section` 用于查看各区的恢复与补跑负担。分区开始前的恢复事件可能只有全程统计。
 - 白屏时对照 `launch_recovery_refresh`、`stopped` 与对应截图。普通返回无法重进时，重新打开美团再续跑，程序按当前金币标识决定剩余卡片。连续启动超时保护目前通过离线测试，正式热门入口已通过实机复测。
 - 文中的 `runs/` 路径指实测电脑上的日志、截图和对比数据。
 

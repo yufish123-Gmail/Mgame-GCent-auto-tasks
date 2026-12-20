@@ -1189,6 +1189,7 @@ def main():
     confirmed_cards = set()
     listed_coins = {}
     automatic_actions = Counter()
+    automatic_actions_by_section = {}
     sections_checked = {}
     timing_totals = Counter()
     completion_screenshot = None
@@ -1203,15 +1204,14 @@ def main():
 
     def log(event, **fields):
         nonlocal completion_screenshot
+        action = event if event in tracked_events else None
         if event == "confirmed":
             confirmed_cards.add((fields["section"], fields["game"]))
         elif event == "open":
             if "coins" in fields:
                 listed_coins.setdefault((fields["section"], fields["game"]), fields["coins"])
             if fields.get("attempt", 1) > 1:
-                automatic_actions["retry_rounds"] += 1
-        elif event in tracked_events:
-            automatic_actions[event] += 1
+                action = "retry_rounds"
         elif event in {"section_checked", "pending_section_checked"}:
             section_result = sections_checked.setdefault(fields["section"], {})
             section_result.update(still_marked=len(fields["still_marked"]), unresolved=len(fields["unresolved"]))
@@ -1224,6 +1224,11 @@ def main():
             timing_totals["reward_verification_seconds"] += fields["verify_seconds"]
         elif event == "screenshot" and fields.get("state") == "completed":
             completion_screenshot = fields["file"]
+        if action:
+            automatic_actions[action] += 1
+            section = fields.get("section") or context.get("section")
+            if section:
+                automatic_actions_by_section.setdefault(section, Counter())[action] += 1
 
         if event in statuses:
             fields["status"] = statuses[event]
@@ -1237,6 +1242,7 @@ def main():
             fields["confirmed_cards_with_listed_coins"] = len(confirmed_with_value)
             fields["confirmed_listed_coins"] = sum(listed_coins[card] for card in confirmed_with_value)
             fields["automatic_actions"] = dict(automatic_actions)
+            fields["automatic_actions_by_section"] = automatic_actions_by_section
             fields["sections_checked"] = sections_checked
             fields["timing_totals"] = {name: round(seconds, 2) for name, seconds in timing_totals.items()}
             if completion_screenshot is not None:

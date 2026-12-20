@@ -76,7 +76,7 @@ USB 重连后如果手机仍在系统锁屏，日志会提示先解锁。游戏�
 
 启动行给出 `status` 和日志路径。结束摘要包含 `sections_checked` 的分区验收结果、计划计时和翻页次数，以及 `timing_totals` 的插屏处理及奖励核对耗时。首屏截图见 `completion_screenshot`。运行中可按日志末条事件查看状态。
 
-`confirmed_listed_coins` 汇总已经确认的卡片标示奖励，`confirmed_cards_with_listed_coins` 给出纳入统计的卡数。同一区同名卡补跑只计一次。实际到账通过余额或明细核对。
+`confirmed_listed_coins` 汇总已经确认的卡片标示奖励，`confirmed_cards_with_listed_coins` 给出纳入统计的卡数。同一区同名卡补跑只计一次。实际到账通过余额或明细核对。`automatic_actions_by_section` 展示有明确归属的各区补跑与恢复次数。
 
 ```powershell
 .\run.ps1 -Execute -Timing foreground -Quiet
