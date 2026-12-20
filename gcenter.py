@@ -18,13 +18,15 @@ GAME = "com.meituan.android.mgc.container.MGCGameActivity"
 MAIN = "com.meituan.android.pt.homepage.activity.MainActivity"
 AD_WEB = "com.sankuai.waimai.business.knb.WMMultiWebViewActivity"
 AD_SCREEN = "com.sigmob.sdk.base.common.PortraitAdActivity"
+SIGMOB_LINK_PAGE = "com.sigmob.sdk.base.common.AdActivity"
 SIGMOB_TRANSPARENT = "com.sigmob.sdk.base.common.PortraitTransparentAdActivity"
 AD_TAKEOUT = "com.sankuai.waimai.business.knb.TakeoutKNBWebActivity"
 AD_MINIAPP = "com.meituan.msc.modules.container.MSCActivity"
 TAOBAO_AD = ("com.taobao.taobao", "com.taobao.themis.container.app.TMSActivity")
 WECHAT_AD = ("com.tencent.mm", "com.tencent.mm.plugin.webview.ui.tools.CustomSchemeEntryMMWebViewUI")
 WEB_AD_PAGES = {AD_WEB, AD_TAKEOUT}
-AD_LANDINGS = WEB_AD_PAGES | {AD_SCREEN, AD_MINIAPP}
+SIGMOB_AD_PAGES = {AD_SCREEN, SIGMOB_LINK_PAGE}
+AD_LANDINGS = WEB_AD_PAGES | SIGMOB_AD_PAGES | {AD_MINIAPP}
 VERIFICATION = "com.meituan.android.yoda.activity.YodaRouterTransparentActivity"
 HEADERS = {"recommend": "好游推荐", "editor": "小编精选", "hot": "热门内容"}
 SECTION_SECONDS = {"recommend": 60, "editor": 80, "hot": 120}
@@ -690,6 +692,7 @@ def play_seconds(phone, act, duration, log, timing=None):
     deadline = time.monotonic() + max(180, duration * 6)
     previous = time.monotonic()
     restored = 0
+    waiting_for_game_sample = False
     while remaining > 0:
         time.sleep(min(2, remaining))
         current = phone.activity()
@@ -697,7 +700,9 @@ def play_seconds(phone, act, duration, log, timing=None):
         if not phone.awake():
             raise RuntimeError("屏幕已休眠，请解锁手机后重新读取任务")
         if current == (PKG, act):
-            remaining -= now - previous
+            if not waiting_for_game_sample:
+                remaining -= now - previous
+            waiting_for_game_sample = False
             previous = now
         else:
             foreground = current
@@ -721,6 +726,15 @@ def play_seconds(phone, act, duration, log, timing=None):
             if foreground[0] == PKG and foreground[1] in (CENTER, MAIN):
                 log("game_returned_early", activity=foreground[1], remaining=round(remaining, 1))
                 return
+            if foreground == WECHAT_AD and restored < 2 and time.monotonic() < deadline:
+                recovery_started = time.monotonic()
+                if restore_external_ad_task(phone, log, foreground, expected_game=act):
+                    restored += 1
+                    waiting_for_game_sample = True
+                    previous = time.monotonic()
+                    if timing is not None:
+                        timing["ad_recovery_seconds"] += previous - recovery_started
+                    continue
             ad_pending = foreground[0] == PKG and (is_interstitial(foreground[1])
                                                    or foreground[1] in AD_LANDINGS)
             if (foreground[0] and foreground[0] != PKG and restored < 2
@@ -736,7 +750,7 @@ def play_seconds(phone, act, duration, log, timing=None):
             previous = time.monotonic()
 
 
-def restore_external_ad_task(phone, log, external):
+def restore_external_ad_task(phone, log, external, *, expected_game=None):
     chains = {}
     for owner, activity, task in activity_history(phone):
         chains.setdefault(task, []).append((owner, activity))
@@ -745,12 +759,13 @@ def restore_external_ad_task(phone, log, external):
         # The WeChat landing leaves the Sigmob page above the original interstitial.
         ad_chain = chain
         if external == WECHAT_AD:
-            if chain[0] != (PKG, AD_SCREEN):
+            if chain[0][0] != PKG or chain[0][1] not in SIGMOB_AD_PAGES:
                 continue
             ad_chain = chain[1:]
         if (len(ad_chain) >= 3 and ad_chain[2] == (PKG, CENTER)
                 and ad_chain[0][0] == PKG and is_interstitial(ad_chain[0][1])
-                and ad_chain[1][0] == PKG and is_game(ad_chain[1][1])):
+                and ad_chain[1][0] == PKG and is_game(ad_chain[1][1])
+                and (expected_game is None or ad_chain[1][1] == expected_game)):
             matches.append(task)
     if len(matches) != 1 or phone.activity() != external:
         return False

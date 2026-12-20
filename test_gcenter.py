@@ -432,6 +432,25 @@ class GameCenterTests(unittest.TestCase):
     @patch("gcenter.time.sleep")
     @patch("gcenter.return_to_center")
     @patch("gcenter.activity_history")
+    def test_resume_wechat_link_page_uses_the_original_ad_and_game(self, history, back, _sleep):
+        phone = Mock()
+        log = Mock()
+        ad = g.SIGMOB_TRANSPARENT
+        chain = [(g.PKG, act, "324") for act in (g.SIGMOB_LINK_PAGE, ad, g.GAME, g.CENTER)]
+        history.side_effect = [chain, chain, chain[1:]]
+        phone.activity.side_effect = [g.WECHAT_AD, g.WECHAT_AD, (g.PKG, g.SIGMOB_LINK_PAGE),
+                                      (g.PKG, ad), (g.PKG, ad)]
+
+        self.assertIs(g.prepare_center(phone, log), phone.page.return_value)
+
+        phone.call.assert_called_once_with("shell", "am", "task", "focus", "324")
+        phone.input.assert_called_once_with(g.SIGMOB_LINK_PAGE, "keyevent", "KEYCODE_BACK")
+        back.assert_called_once_with(phone, g.GAME)
+        log.assert_any_call("resume_from_wechat_ad", activity=g.SIGMOB_LINK_PAGE)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.return_to_center")
+    @patch("gcenter.activity_history")
     def test_resume_rechecks_a_just_closed_interstitial_before_returning(self, history, back, sleep):
         phone = Mock()
         phone.activity.return_value = (g.PKG, g.GAME)
@@ -470,6 +489,33 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(elapsed[0], 26)
         self.assertEqual(timing["ad_recovery_seconds"], 20)
         log.assert_called_once_with("ad_closed", remaining=2, handling_seconds=20)
+
+    def test_foreground_timer_resumes_same_game_after_confirmed_wechat_ad(self):
+        elapsed = 0.0
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        phone = Mock()
+        game = g.PKG, g.GAME
+        phone.activity.side_effect = [game, *([g.WECHAT_AD] * 7), game, game]
+        phone.awake.return_value = True
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+        log = Mock()
+        timing = {"ad_recovery_seconds": 0.0}
+
+        def restore(*_args, **_kwargs):
+            advance(11)
+            return True
+
+        with (patch("gcenter.time", clock),
+              patch("gcenter.restore_external_ad_task", side_effect=restore) as recovery):
+            g.play_seconds(phone, g.GAME, 4, log, timing=timing)
+
+        recovery.assert_called_once_with(phone, log, g.WECHAT_AD, expected_game=g.GAME)
+        self.assertAlmostEqual(timing["ad_recovery_seconds"], 11)
+        self.assertAlmostEqual(elapsed, 22.9)
 
     def test_foreground_sampling_keeps_time_spent_checking_awake_between_game_samples(self):
         elapsed = 0.0
