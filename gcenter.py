@@ -1208,6 +1208,8 @@ def main():
     sections_checked = {}
     timing_totals = Counter()
     completion_screenshot = None
+    started = time.monotonic()
+    rounds_opened = 0
     statuses = {"run_started": "running", "run_completed": "completed", "limit_reached": "limited", "stopped": "stopped"}
     tracked_events = {
         "ad_redirect_recovered", "game_task_restored", "game_update_dismissed", "retry_refresh", "round_recovered",
@@ -1218,11 +1220,12 @@ def main():
               subprocess.CalledProcessError)
 
     def log(event, **fields):
-        nonlocal completion_screenshot
+        nonlocal completion_screenshot, rounds_opened
         action = event if event in tracked_events else None
         if event == "confirmed":
             confirmed_cards.add((fields["section"], fields["game"]))
         elif event == "open":
+            rounds_opened += 1
             if "coins" in fields:
                 listed_coins.setdefault((fields["section"], fields["game"]), fields["coins"])
             if fields.get("attempt", 1) > 1:
@@ -1252,6 +1255,9 @@ def main():
             fields["quiet"] = args.quiet
         terminal = event in {"run_completed", "limit_reached", "stopped"}
         if terminal:
+            if "elapsed_seconds" not in fields:
+                fields["elapsed_seconds"] = round(time.monotonic() - started, 2)
+            fields["rounds_opened"] = rounds_opened
             fields["confirmed_by_section"] = dict(Counter(section for section, _ in sorted(confirmed_cards)))
             confirmed_with_value = confirmed_cards & listed_coins.keys()
             fields["confirmed_cards_with_listed_coins"] = len(confirmed_with_value)

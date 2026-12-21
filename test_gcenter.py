@@ -235,6 +235,7 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(printed[0]["log_file"], f"runs/{logfile.name}")
         self.assertEqual(completed["status"], "completed")
         self.assertEqual(completed["rounds"], 2)
+        self.assertEqual(completed["rounds_opened"], 1)
         self.assertEqual(completed["confirmed_by_section"], {"hot": 1})
         self.assertEqual(completed["confirmed_cards_with_listed_coins"], 1)
         self.assertEqual(completed["confirmed_listed_coins"], 10)
