@@ -241,7 +241,7 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(completed["confirmed_listed_coins"], 10)
         self.assertEqual(completed["automatic_actions"],
                          {"retry_rounds": 1, "round_recovered": 1,
-                          "ad_redirect_recovered": 1, "game_task_restored": 1})
+                          "ad_redirect_recovered": 1, "game_task_restored": 1, "ad_closed": 2})
         self.assertEqual(completed["automatic_actions_by_section"], {"hot": completed["automatic_actions"]})
         self.assertEqual(completed["log_file"], f"runs/{logfile.name}")
         self.assertEqual(completed["completion_screenshot"], "completed.png")

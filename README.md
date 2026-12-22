@@ -76,7 +76,7 @@ USB 重连后如果手机仍在系统锁屏，日志会提示先解锁。游戏�
 
 启动行给出 `status` 和日志路径。结束摘要包含 `sections_checked` 的分区验收结果、计划计时和翻页次数，以及 `timing_totals` 的插屏处理及奖励核对耗时。停机摘要也记录耗时和打开轮次。首屏截图见 `completion_screenshot`。
 
-`confirmed_listed_coins` 汇总已经确认的卡片标示奖励，`confirmed_cards_with_listed_coins` 给出纳入统计的卡数。同一区同名卡补跑只计一次。实际到账通过余额或明细核对。`automatic_actions_by_section` 展示有明确归属的各区补跑与恢复次数。
+`confirmed_listed_coins` 汇总已经确认的卡片标示奖励，`confirmed_cards_with_listed_coins` 给出纳入统计的卡数。同一区同名卡补跑只计一次。实际到账通过余额或明细核对。`automatic_actions_by_section` 展示有明确归属的各区补跑、恢复及插屏关闭次数。
 
 ```powershell
 .\run.ps1 -Execute -Timing foreground -Quiet
@@ -308,3 +308,9 @@ Get-Content -LiteralPath $latest.FullName -Encoding UTF8 -Tail 8
 三区共 26 张卡验收通过，剩余 0 张。25 张逐项确认，另 1 张恢复后复查通过。首屏余额 1,079 → 1,404，净增 325 币。北京时间 01:59:54 返回首屏，全程 1 小时 06 分 30 秒，比上轮多 10 分 41 秒，含 Agent 续跑 2 次。人工手机操作 0 次。
 
 新增 Sigmob 链接页识别，已在真机验证从微信切回原任务栈。针对计时中断增加前台确认后继续剩余计时的逻辑，已通过离线回归。61 项离线测试通过。分区统计、到账证据和验证范围见 [Agent.md](Agent.md#2026-12-21-实机效率回测北京时间)。
+
+### 2026-12-23 真机回测
+
+三区 26 张卡全部逐项确认，剩余 0 张。首屏余额 4,842 → 5,102，实增 260 币。北京时间 02:05:23 返回首屏，单进程用时 1 小时 06 分 30 秒。程序自动补跑 2 轮、恢复广告跳转 29 次。Agent 续跑和人工手机操作均为 0 次。
+
+新增静默摘要的分区插屏关闭次数。实机日志记录插屏 53 次，合计 636.46 秒。61 项离线测试通过。[分区数据与验证范围](Agent.md#2026-12-23-实机效率回测北京时间)。

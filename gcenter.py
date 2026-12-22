@@ -1213,7 +1213,7 @@ def main():
     statuses = {"run_started": "running", "run_completed": "completed", "limit_reached": "limited", "stopped": "stopped"}
     tracked_events = {
         "ad_redirect_recovered", "game_task_restored", "game_update_dismissed", "retry_refresh", "round_recovered",
-        "resume_from_wechat_ad",
+        "resume_from_wechat_ad", "ad_closed",
     }
     diagnostics = 0
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ET.ParseError, ValueError,
