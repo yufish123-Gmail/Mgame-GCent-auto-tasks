@@ -1207,6 +1207,7 @@ def main():
     automatic_actions_by_section = {}
     sections_checked = {}
     timing_totals = Counter()
+    ad_handling_by_section = Counter()
     completion_screenshot = None
     started = time.monotonic()
     rounds_opened = 0
@@ -1222,6 +1223,7 @@ def main():
     def log(event, **fields):
         nonlocal completion_screenshot, rounds_opened
         action = event if event in tracked_events else None
+        section = fields.get("section") or context.get("section")
         if event == "confirmed":
             confirmed_cards.add((fields["section"], fields["game"]))
         elif event == "open":
@@ -1237,14 +1239,16 @@ def main():
                 if metric in fields:
                     section_result[metric] = fields[metric]
         elif event == "ad_closed" and "handling_seconds" in fields:
-            timing_totals["ad_handling_seconds"] += fields["handling_seconds"]
+            seconds = fields["handling_seconds"]
+            timing_totals["ad_handling_seconds"] += seconds
+            if section:
+                ad_handling_by_section[section] += seconds
         elif event == "round_timing" and "verify_seconds" in fields:
             timing_totals["reward_verification_seconds"] += fields["verify_seconds"]
         elif event == "screenshot" and fields.get("state") == "completed":
             completion_screenshot = fields["file"]
         if action:
             automatic_actions[action] += 1
-            section = fields.get("section") or context.get("section")
             if section:
                 automatic_actions_by_section.setdefault(section, Counter())[action] += 1
 
@@ -1266,6 +1270,9 @@ def main():
             fields["automatic_actions_by_section"] = automatic_actions_by_section
             fields["sections_checked"] = sections_checked
             fields["timing_totals"] = {name: round(seconds, 2) for name, seconds in timing_totals.items()}
+            fields["ad_handling_seconds_by_section"] = {
+                key: round(seconds, 2) for key, seconds in ad_handling_by_section.items()
+            }
             if completion_screenshot is not None:
                 fields["completion_screenshot"] = completion_screenshot
         if event in ("section_started", "pending_section_started"):

@@ -250,6 +250,7 @@ class GameCenterTests(unittest.TestCase):
             "planned_desktop_seconds": 0, "scrolls": 2,
         }})
         self.assertEqual(completed["timing_totals"], {"ad_handling_seconds": 6.5, "reward_verification_seconds": 6.1})
+        self.assertEqual(completed["ad_handling_seconds_by_section"], {"hot": 6.5})
 
     def test_disconnect_records_last_round_without_attempting_screenshot(self):
         phone = Mock()
