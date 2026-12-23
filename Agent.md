@@ -18,6 +18,13 @@
 
 最近一次完整实机基线为 [12 月 24 日回测](#2026-12-24-实机效率回测北京时间)，26 张卡全结算，净增 260 币，用时 58 分 39 秒。分区插屏耗时字段在该次回测后加入，已通过离线回归。
 
+## 接手清单
+
+1. 等上游加次数进程退出，核对手机处于「玩游戏」首屏。记录当前提交、ADB 在线状态和起始余额。首屏显示约数时，按需从明细页核对精确数值。
+2. 执行 `.\run.ps1 -Execute -Timing foreground -Quiet`，等待终态摘要。停机后根据日志和截图确定断点。用户处理验证、回到游戏中心后，只剩某一区时可用 `-Section recommend`、`-Section editor` 或 `-Section hot` 续跑对应区。
+3. 验收时核对 `sections_checked`、逐张确认数、首屏截图与余额变化。补跑、恢复和插屏处理看 `automatic_actions_by_section` 与 `ad_handling_seconds_by_section`。卡片标示金额和实际余额分别核对，差额来源由流水证实。
+4. 用具备 OpenCV 和 NumPy 的 Python 执行 `python -m unittest -q`，再执行 `git diff --check`。记录耗时、自动恢复、Agent 续跑、人工操作和实机验证范围。更新 README.md 与本文件后提交，推送后核对 GitHub 分支。运行截图与原始日志保存在本地 `runs/`。
+
 ## 复测与排查
 
 - 启动日志记录 `quiet` 模式。终态的 `confirmed_listed_coins` 按已确认卡片的标示金币去重统计，结合 `confirmed_cards_with_listed_coins` 核对覆盖范围。实际入账以余额变动或流水为准。
