@@ -492,6 +492,26 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual(timing["ad_recovery_seconds"], 20)
         log.assert_called_once_with("ad_closed", remaining=2, handling_seconds=20)
 
+    @patch("gcenter.time.sleep")
+    def test_prepare_center_can_reopen_verified_profile_game_grid(self, _sleep):
+        tree = g.ET.Element("hierarchy")
+        for title in ("我的", "全部订单", "浏览记录"):
+            node(tree, title)
+        grid = node(tree, bounds="[23,1788][1057,2224]")
+        grid.attrib.update({
+            "package": g.PKG, "resource-id": "game-module-6", "clickable": "true",
+            "content-desc": "小美餐厅，大额券，天天领现金，小美果园，四季物语，全民种红包，领5元，团团爱消除，游戏中心，美食小镇，全部游戏",
+        })
+        phone = Mock(width=1080, height=2400)
+        phone.tree.return_value = tree
+        phone.activity.side_effect = [(g.PKG, g.MAIN), (g.PKG, g.MAIN), (g.PKG, g.CENTER)]
+
+        self.assertIs(g.prepare_center(phone, Mock()), phone.page.return_value)
+        phone.input.assert_called_once_with(g.MAIN, "tap", 669, 2078)
+
+        grid.set("content-desc", grid.get("content-desc").replace("游戏中心，美食小镇", "美食小镇，游戏中心"))
+        self.assertIsNone(g.profile_center_point(tree, 1080, 2400))
+
     def test_foreground_timer_resumes_same_game_after_confirmed_wechat_ad(self):
         elapsed = 0.0
 

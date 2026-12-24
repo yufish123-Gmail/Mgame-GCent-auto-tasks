@@ -369,6 +369,27 @@ def wait_for_center_after_return(phone):
     return ready_early
 
 
+def profile_center_point(tree, width, height):
+    labels = {label(n) for n in tree.iter() if center_of(box(n))}
+    if not {"我的", "全部订单", "浏览记录"} <= labels:
+        return None
+    expected = ["小美餐厅", "天天领现金", "小美果园", "四季物语", "全民种红包", "团团爱消除", "游戏中心", "美食小镇"]
+    matches = []
+    for node in tree.iter():
+        if (node.get("package"), node.get("resource-id"), node.get("clickable")) != (PKG, "game-module-6", "true"):
+            continue
+        names = [part.strip() for part in (node.get("content-desc") or "").split("，")]
+        names = [name for name in names if name not in {"大额券", "领5元"}]
+        bounds = box(node)
+        if names[:8] != expected or not center_of(bounds):
+            continue
+        left, top, right, bottom = bounds
+        if (.9 * width <= right - left <= width and .16 * height <= bottom - top <= .21 * height
+                and .55 * height <= top < bottom <= .94 * height):
+            matches.append((left + (right - left) * 5 // 8, top + (bottom - top) * 2 // 3))
+    return matches[0] if len(matches) == 1 else None
+
+
 def return_to_center(phone, act):
     handled_updates = set()
     update_task = None
@@ -377,13 +398,18 @@ def return_to_center(phone, act):
         if current == (PKG, CENTER):
             return
         if current == (PKG, MAIN):
-            entries = [(node, point) for node in phone.tree().iter() if label(node) == "游戏中心"
+            tree = phone.tree()
+            entries = [(node, point) for node in tree.iter() if label(node) == "游戏中心"
                        and (point := center_of(box(node)))]
             clickable = [point for node, point in entries if node.get("clickable") == "true"]
             targets = clickable or [point for _, point in entries]
-            if len(targets) != 1:
+            profile_point = profile_center_point(tree, phone.width, phone.height) if not targets else None
+            point = targets[0] if len(targets) == 1 else profile_point
+            if not point:
                 raise RuntimeError("已回到美团主页，请打开游戏中心复查金币标识")
-            phone.input(MAIN, "tap", *targets[0])
+            phone.input(MAIN, "tap", *point)
+            if profile_point and phone.log:
+                phone.log("profile_center_open_tapped")
             time.sleep(2)
             continue
         if update_task is not None and current[0] == PKG and current[1] != act and is_game(current[1]):
@@ -788,6 +814,9 @@ def prepare_center(phone, log):
         pkg, current = phone.activity()
     if pkg == PKG and current in AD_LANDINGS and back_from_ad_web(phone, log, current):
         pkg, current = phone.activity()
+    if (pkg, current) == (PKG, MAIN):
+        return_to_center(phone, GAME)
+        return phone.page(check_shortcut=True)
     if (pkg, current) == (PKG, CENTER):
         return phone.page(check_shortcut=True)
     if pkg != PKG or not (is_game(current) or is_interstitial(current)):
