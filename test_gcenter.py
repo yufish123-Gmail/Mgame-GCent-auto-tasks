@@ -469,6 +469,33 @@ class GameCenterTests(unittest.TestCase):
         back.assert_called_once_with(phone, g.GAME)
         phone.page.assert_called_once_with(check_shortcut=True)
 
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.activity_history")
+    def test_gdt_ad_landing_backs_out_only_in_the_original_game_stack(self, history, _sleep):
+        phone = Mock()
+        log = Mock()
+        current = g.PKG, g.GDT_AD_PAGE
+        interstitial = "com.windmill.sdk.widget.InterstitialView_4012003"
+        chain = [(g.PKG, act, "711") for act in (g.GDT_AD_PAGE, interstitial, g.GAME, g.CENTER)]
+        history.return_value = chain[:-1]
+        self.assertFalse(g.close_interstitial(phone, current, log))
+        phone.input.assert_not_called()
+
+        history.return_value = chain
+        phone.activity.return_value = (g.PKG, interstitial)
+        self.assertTrue(g.close_interstitial(phone, current, log))
+        phone.input.assert_called_once_with(g.GDT_AD_PAGE, "keyevent", "KEYCODE_BACK")
+        log.assert_called_once_with("ad_web_closed", activity=g.GDT_AD_PAGE)
+
+    def test_sigmob_native_close_requires_exact_clickable_control(self):
+        tree = g.ET.Element("hierarchy")
+        close = node(tree, kind="android.widget.ImageView", bounds="[823,503][892,572]")
+        close.attrib.update({"package": g.PKG, "resource-id": g.PKG + ".dynoparts_tobid:id/sig_ad_close",
+                             "clickable": "true"})
+        self.assertEqual(g.sigmob_card_close(tree), (857, 537))
+        close.set("clickable", "false")
+        self.assertIsNone(g.sigmob_card_close(tree))
+
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
         elapsed = [0]

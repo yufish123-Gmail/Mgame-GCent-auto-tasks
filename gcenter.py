@@ -26,7 +26,8 @@ TAOBAO_AD = ("com.taobao.taobao", "com.taobao.themis.container.app.TMSActivity")
 WECHAT_AD = ("com.tencent.mm", "com.tencent.mm.plugin.webview.ui.tools.CustomSchemeEntryMMWebViewUI")
 WEB_AD_PAGES = {AD_WEB, AD_TAKEOUT}
 SIGMOB_AD_PAGES = {AD_SCREEN, SIGMOB_LINK_PAGE}
-AD_LANDINGS = WEB_AD_PAGES | SIGMOB_AD_PAGES | {AD_MINIAPP}
+GDT_AD_PAGE = "com.qq.e.ads.ADActivity"
+AD_LANDINGS = WEB_AD_PAGES | SIGMOB_AD_PAGES | {AD_MINIAPP, GDT_AD_PAGE}
 VERIFICATION = "com.meituan.android.yoda.activity.YodaRouterTransparentActivity"
 HEADERS = {"recommend": "好游推荐", "editor": "小编精选", "hot": "热门内容"}
 SECTION_SECONDS = {"recommend": 60, "editor": 80, "hot": 120}
@@ -484,6 +485,12 @@ def return_to_center(phone, act):
 
 
 def sigmob_card_close(tree):
+    native = [point for n in tree.iter() if n.get("package") == PKG
+              and n.get("resource-id") == PKG + ".dynoparts_tobid:id/sig_ad_close"
+              and n.get("class") == "android.widget.ImageView" and n.get("clickable") == "true"
+              and (point := center_of(box(n)))]
+    if native:
+        return native[0] if len(native) == 1 else None
     areas = [n for n in tree.iter() if n.get("package") == PKG and n.get("resource-id") == "ad_area"]
     if len(areas) != 1 or not any(
             n.get("package") == PKG and label(n) == "广告" for n in tree.iter()):
