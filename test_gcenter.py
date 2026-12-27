@@ -539,6 +539,30 @@ class GameCenterTests(unittest.TestCase):
         grid.set("content-desc", grid.get("content-desc").replace("游戏中心，美食小镇", "美食小镇，游戏中心"))
         self.assertIsNone(g.profile_center_point(tree, 1080, 2400))
 
+    def test_stable_external_activity_restores_game_before_full_transition_wait(self):
+        elapsed = 0.0
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        game = g.PKG, g.GAME
+        redirect = "com.xiaomi.market", "com.xiaomi.market.Main"
+        phone = Mock()
+        phone.activity.side_effect = [game, redirect, redirect, redirect, game, game]
+        phone.awake.return_value = True
+        clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=advance)
+        log = Mock()
+
+        with (patch("gcenter.time", clock),
+              patch("gcenter.game_task_id", return_value="711")):
+            g.play_seconds(phone, g.GAME, 4, log)
+
+        phone.call.assert_called_once_with("shell", "am", "task", "focus", "711")
+        log.assert_called_once_with("game_task_restored", redirect_package=redirect[0], remaining=2,
+                                    ready_early=True)
+        self.assertAlmostEqual(elapsed, 7.45)
+
     def test_foreground_timer_resumes_same_game_after_confirmed_wechat_ad(self):
         elapsed = 0.0
 
@@ -923,6 +947,9 @@ class GameCenterTests(unittest.TestCase):
         phone.call.return_value = f"{game}\n{center.replace('t710', 't711')}"
         self.assertTrue(g.restore_game_task(phone, g.GAME))
         phone.call.assert_called_with("shell", "am", "task", "focus", "711")
+        phone.call.reset_mock()
+        self.assertFalse(g.restore_game_task(phone, g.GAME, expected_foreground=("foreign", "Foreign")))
+        phone.call.assert_called_once_with("shell", "dumpsys", "activity", "activities")
 
     def test_desktop_wait_checks_launcher_and_restores_same_task(self):
         phone = Mock()

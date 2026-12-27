@@ -658,9 +658,9 @@ def game_task_id(phone, act):
     return matches[0] if len(matches) == 1 else None
 
 
-def restore_game_task(phone, act):
+def restore_game_task(phone, act, *, expected_foreground=None):
     task = game_task_id(phone, act)
-    if task is None:
+    if task is None or (expected_foreground is not None and phone.activity() != expected_foreground):
         return False
     phone.call("shell", "am", "task", "focus", task)
     time.sleep(.8)
@@ -750,10 +750,17 @@ def play_seconds(phone, act, duration, log, timing=None):
                 finally:
                     if timing is not None:
                         timing["ad_recovery_seconds"] += time.monotonic() - ad_started
-            # The launcher or WebView can briefly appear during an activity transition.
-            for _ in range(6):
+            # Probe a stable external activity before the full transition wait.
+            initial_foreground = foreground
+            restored_early = False
+            for probe in range(6):
                 if foreground[0] == PKG and foreground[1] not in (CENTER, MAIN):
                     break
+                if (probe == 1 and foreground == initial_foreground and foreground[0] not in ("", PKG)
+                        and foreground != WECHAT_AD and restored < 2 and time.monotonic() < deadline):
+                    restored_early = restore_game_task(phone, act, expected_foreground=foreground)
+                    if restored_early:
+                        break
                 time.sleep(.65)
                 foreground = phone.activity()
             if foreground[0] == PKG and foreground[1] in (CENTER, MAIN):
@@ -770,10 +777,12 @@ def play_seconds(phone, act, duration, log, timing=None):
                     continue
             ad_pending = foreground[0] == PKG and (is_interstitial(foreground[1])
                                                    or foreground[1] in AD_LANDINGS)
-            if (foreground[0] and foreground[0] != PKG and restored < 2
-                    and time.monotonic() < deadline and restore_game_task(phone, act)):
+            if restored_early or (foreground[0] and foreground[0] != PKG and restored < 2
+                                  and time.monotonic() < deadline
+                                  and restore_game_task(phone, act, expected_foreground=foreground)):
                 restored += 1
-                log("game_task_restored", redirect_package=foreground[0], remaining=round(remaining, 1))
+                log("game_task_restored", redirect_package=foreground[0], remaining=round(remaining, 1),
+                    ready_early=restored_early)
                 previous = time.monotonic()
                 continue
             if foreground != (PKG, act) and not ad_pending:
