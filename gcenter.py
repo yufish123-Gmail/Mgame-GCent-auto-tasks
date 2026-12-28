@@ -322,7 +322,7 @@ def wait_game(phone):
     raise GameTransitionError("未确认小游戏已在前台，未开始计时")
 
 
-def visual_button(phone, filename, region, raw=None, *, offset=None):
+def visual_button(phone, filename, region, raw=None, *, offset=None, binary=False, threshold=.92):
     import cv2
     import numpy as np
     raw = phone.screenshot() if raw is None else raw
@@ -333,9 +333,12 @@ def visual_button(phone, filename, region, raw=None, *, offset=None):
     small = cv2.resize(image, (432, 960))
     template = cv2.imdecode(np.frombuffer((ROOT/"templates"/filename).read_bytes(), np.uint8), 0)
     left, top, right, bottom = region
-    scores = cv2.matchTemplate(small[top:bottom, left:right], template, cv2.TM_CCOEFF_NORMED)
+    target = small[top:bottom, left:right]
+    if binary:
+        target = cv2.inRange(target, 195, 255)
+    scores = cv2.matchTemplate(target, template, cv2.TM_CCOEFF_NORMED)
     _, score, _, (x, y) = cv2.minMaxLoc(scores)
-    if score >= .92:
+    if score >= threshold:
         dx, dy = offset if offset else (template.shape[1]/2, template.shape[0]/2)
         return round((left+x+dx)*width/432), round((top+y+dy)*height/960)
     return None
@@ -581,6 +584,9 @@ def close_interstitial(phone, current, log=None):
                 labels = {label(n) for n in tree.iter() if n.get("package") == PKG and center_of(box(n))}
                 if {"应用大小", "立即下载", "隐私政策"} <= labels:
                     point = visual_button(phone, "windmill_download_close.png", (360, 140, 432, 375))
+        if point is None and "InterstitialView_" in activity and phone.activity() == current:
+            point = card_close = visual_button(phone, "windmill_card_close_text.png", (318, 250, 371, 285),
+                                               binary=True, threshold=.86)
         if point is None and activity == SIGMOB_TRANSPARENT and phone.activity() == current:
             raw = phone.screenshot()
             point = visual_button(phone, "sigmob_close.png", (385, 48, 431, 108), raw)

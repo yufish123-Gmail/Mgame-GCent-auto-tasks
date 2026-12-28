@@ -496,6 +496,21 @@ class GameCenterTests(unittest.TestCase):
         close.set("clickable", "false")
         self.assertIsNone(g.sigmob_card_close(tree))
 
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.visual_button", side_effect=[None, (861, 668)])
+    def test_windmill_uses_visible_close_text_when_ui_tree_is_missing(self, visual, _sleep):
+        phone = Mock()
+        ad = g.PKG, "com.windmill.sdk.widget.InterstitialView_4012001"
+        phone.activity.side_effect = [ad, ad, ad, (g.PKG, g.GAME)]
+        phone.tree.side_effect = RuntimeError("null root node returned")
+        log = Mock()
+
+        self.assertTrue(g.close_interstitial(phone, ad, log))
+        visual.assert_called_with(phone, "windmill_card_close_text.png", (318, 250, 371, 285),
+                                  binary=True, threshold=.86)
+        phone.input.assert_called_once_with(ad[1], "tap", 861, 668)
+        log.assert_called_once_with("ad_card_close_tapped", activity=ad[1])
+
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
         elapsed = [0]
