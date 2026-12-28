@@ -213,7 +213,8 @@ class Phone:
                 start, end = raw.find("<?xml"), raw.rfind("</hierarchy>")
                 if 0 <= start < end:
                     return ET.fromstring(raw[start:end+len("</hierarchy>")])
-                reason = "界面树不完整"
+                errors = ("null root node returned", "could not get idle state")
+                reason = next((message for message in errors if message in raw), "界面树不完整")
             except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired) as exc:
                 reason = str(exc)
             if attempt + 1 < attempts:
@@ -377,7 +378,11 @@ def profile_center_point(tree, width, height):
     expected = ["小美餐厅", "天天领现金", "小美果园", "四季物语", "全民种红包", "团团爱消除", "游戏中心", "美食小镇"]
     matches = []
     for node in tree.iter():
-        if (node.get("package"), node.get("resource-id"), node.get("clickable")) != (PKG, "game-module-6", "true"):
+        if node.get("package") != PKG or node.get("clickable") != "true":
+            continue
+        resource_id = node.get("resource-id")
+        if resource_id != "game-module-6" and (
+                resource_id or node.get("class") != "com.facebook.newarch.react.fabric.selfrender.ui.c" or len(node)):
             continue
         names = [part.strip() for part in (node.get("content-desc") or "").split("，")]
         names = [name for name in names if name not in {"大额券", "领5元"}]
@@ -467,17 +472,20 @@ def return_to_center(phone, act):
                    n.get("package") == PKG and n.get("clickable") == "true" and
                    (resource := n.get("resource-id")) in (PKG + ":id/hao", PKG + ":id/n3f") and
                    (point := center_of(box(n)))]
-        if len(buttons) == 1 and phone.activity() == current:
-            point, resource = buttons[0]
-            phone.input(act, "tap", *point)
-            if phone.log is not None:
-                phone.log("native_game_return", activity=act, resource_id=resource)
-        elif phone.activity() == current:
-            point = visual_button(phone, "game_return.png", (350, 0, 432, 85))
-            if point:
+        try:
+            if len(buttons) == 1 and phone.activity() == current:
+                point, resource = buttons[0]
                 phone.input(act, "tap", *point)
-            else:
-                phone.input(act, "keyevent", "KEYCODE_BACK")
+                if phone.log is not None:
+                    phone.log("native_game_return", activity=act, resource_id=resource)
+            elif phone.activity() == current:
+                point = visual_button(phone, "game_return.png", (350, 0, 432, 85))
+                if point:
+                    phone.input(act, "tap", *point)
+                else:
+                    phone.input(act, "keyevent", "KEYCODE_BACK")
+        except ForegroundChanged:
+            continue
         if wait_for_center_after_return(phone):
             return
     if phone.activity() != (PKG, CENTER):
@@ -574,7 +582,11 @@ def close_interstitial(phone, current, log=None):
                 if {"应用大小", "立即下载", "隐私政策"} <= labels:
                     point = visual_button(phone, "windmill_download_close.png", (360, 140, 432, 375))
         if point is None and activity == SIGMOB_TRANSPARENT and phone.activity() == current:
-            point = visual_button(phone, "sigmob_close.png", (385, 48, 431, 108))
+            raw = phone.screenshot()
+            point = visual_button(phone, "sigmob_close.png", (385, 48, 431, 108), raw)
+            if point is None:
+                point = visual_button(phone, "sigmob_gift_close.png", (359, 147, 394, 183), raw)
+                card_close = point
         if point is not None:
             try:
                 phone.input(activity, "tap", *point)

@@ -536,6 +536,12 @@ class GameCenterTests(unittest.TestCase):
         self.assertIs(g.prepare_center(phone, Mock()), phone.page.return_value)
         phone.input.assert_called_once_with(g.MAIN, "tap", 669, 2078)
 
+        grid.set("resource-id", "")
+        grid.set("class", "com.facebook.newarch.react.fabric.selfrender.ui.c")
+        self.assertEqual(g.profile_center_point(tree, 1080, 2400), (669, 2078))
+        grid.set("class", "android.widget.TextView")
+        self.assertIsNone(g.profile_center_point(tree, 1080, 2400))
+        grid.set("class", "com.facebook.newarch.react.fabric.selfrender.ui.c")
         grid.set("content-desc", grid.get("content-desc").replace("游戏中心，美食小镇", "美食小镇，游戏中心"))
         self.assertIsNone(g.profile_center_point(tree, 1080, 2400))
 
