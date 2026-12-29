@@ -128,6 +128,59 @@ class GameCenterTests(unittest.TestCase):
         phone.log.assert_called_once_with("center_shortcut_closed", title="桌面入口提示（前往桌面）")
 
     @patch("gcenter.time.sleep")
+    def test_center_page_reuses_unique_focused_window_after_null_root(self, _sleep):
+        root = ET.Element("displays")
+        display = ET.SubElement(root, "display", {"id": "0"})
+        flags = {"type": "TYPE_APPLICATION", "active": "true", "focused": "true"}
+        foreign = ET.SubElement(display, "window", {**flags, "type": "TYPE_SYSTEM"})
+        tree = home_tree()
+        tree[0].set("package", g.PKG)
+        next(n for n in tree.iter() if g.label(n) == "玩游戏").set("package", g.PKG)
+        foreign.append(tree)
+        match = ET.SubElement(display, "window", flags)
+        match.append(tree)
+        xml = "<?xml version='1.0'?>" + ET.tostring(root, encoding="unicode")
+        phone = object.__new__(g.Phone)
+        phone.log = Mock()
+        phone.activity = Mock(return_value=(g.PKG, g.CENTER))
+        phone.call = Mock(side_effect=["ERROR: null root node returned"] * 3 + [xml, xml])
+
+        for _ in range(2):
+            self.assertEqual(phone.page().cards["hot"][0].name, "指尖幻影")
+
+        phone.log.assert_called_once_with("center_tree_windows_fallback")
+        self.assertEqual(phone.call.call_args_list[-2:],
+                         [call("exec-out", "uiautomator", "dump", "--windows", "/dev/tty")] * 2)
+
+        full_xml = "<?xml version='1.0'?>" + ET.tostring(tree, encoding="unicode")
+        partial = ET.SubElement(match, "hierarchy")
+        web = ET.SubElement(partial, "node", tree[0].attrib)
+        web.extend(list(tree[0])[:-1])
+        match.remove(tree)
+        partial_xml = "<?xml version='1.0'?>" + ET.tostring(root, encoding="unicode")
+        phone.call = Mock(side_effect=[partial_xml, full_xml])
+        self.assertEqual(phone.page().cards["hot"][0].name, "指尖幻影")
+        self.assertEqual(phone.call.call_args_list, [
+            call("exec-out", "uiautomator", "dump", "--windows", "/dev/tty"),
+            call("exec-out", "uiautomator", "dump", "/dev/tty"),
+        ])
+        phone.log.assert_called_with("center_tree_windows_incomplete")
+
+        match.set("focused", "false")
+        phone.call = Mock(return_value="<?xml version='1.0'?>" + ET.tostring(root, encoding="unicode"))
+        with self.assertRaisesRegex(RuntimeError, "未能确认唯一"):
+            phone.focused_app_tree(g.CENTER)
+
+    def test_cached_window_read_stops_on_identity_verification(self):
+        phone = object.__new__(g.Phone)
+        phone._center_windows = True
+        phone.focused_app_tree = Mock(side_effect=g.VerificationRequired("身份核实"))
+        phone.tree = Mock()
+        with self.assertRaises(g.VerificationRequired):
+            phone.center_tree()
+        phone.tree.assert_not_called()
+
+    @patch("gcenter.time.sleep")
     def test_late_badge_recheck_shares_one_fresh_page_and_keeps_ambiguous_names(self, _sleep):
         def page(names):
             return SimpleNamespace(cards={"recommend": [SimpleNamespace(name=name, coins=coins) for name, coins in names]})
@@ -501,8 +554,9 @@ class GameCenterTests(unittest.TestCase):
     def test_windmill_uses_visible_close_text_when_ui_tree_is_missing(self, visual, _sleep):
         phone = Mock()
         ad = g.PKG, "com.windmill.sdk.widget.InterstitialView_4012001"
-        phone.activity.side_effect = [ad, ad, ad, (g.PKG, g.GAME)]
+        phone.activity.side_effect = [ad, ad, ad, ad, (g.PKG, g.GAME)]
         phone.tree.side_effect = RuntimeError("null root node returned")
+        phone.focused_app_tree.side_effect = RuntimeError("没有唯一窗口")
         log = Mock()
 
         self.assertTrue(g.close_interstitial(phone, ad, log))
@@ -510,6 +564,22 @@ class GameCenterTests(unittest.TestCase):
                                   binary=True, threshold=.86)
         phone.input.assert_called_once_with(ad[1], "tap", 861, 668)
         log.assert_called_once_with("ad_card_close_tapped", activity=ad[1])
+
+    @patch("gcenter.time.sleep")
+    def test_sigmob_native_close_is_recovered_from_focused_window(self, _sleep):
+        ad = g.PKG, g.SIGMOB_TRANSPARENT
+        phone = Mock()
+        phone.activity.side_effect = [ad, ad, (g.PKG, g.GAME)]
+        phone.tree.side_effect = RuntimeError("null root node returned")
+        tree = ET.Element("hierarchy")
+        close = node(tree, kind="android.widget.ImageView", bounds="[823,503][892,572]")
+        close.attrib.update({"package": g.PKG, "resource-id": g.PKG + ".dynoparts_tobid:id/sig_ad_close",
+                             "clickable": "true"})
+        phone.focused_app_tree.return_value = tree
+
+        self.assertTrue(g.close_interstitial(phone, ad))
+        phone.focused_app_tree.assert_called_once_with(ad[1])
+        phone.input.assert_called_once_with(ad[1], "tap", 857, 537)
 
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
@@ -955,6 +1025,24 @@ class GameCenterTests(unittest.TestCase):
         self.assertEqual([c.args for c in phone.input.call_args_list],
                          [(g.GAME, "tap", 339, 1337), (g.GAME, "tap", 740, 1337),
                           (updated[1], "tap", 990, 102)])
+
+    @patch("gcenter.visual_button", return_value=None)
+    @patch("gcenter.time.sleep")
+    def test_game_exit_reads_update_cancel_from_focused_window(self, _sleep, _visual):
+        game = g.PKG, g.GAME
+        phone = Mock()
+        phone.activity.side_effect = [game, game, (g.PKG, g.CENTER)]
+        phone.tree.side_effect = RuntimeError("null root node returned")
+        tree = ET.Element("hierarchy")
+        for text in ("更新提示", "新版本已经准备好，是否重启应用？", "取消"):
+            node(tree, text).set("package", g.PKG)
+        phone.focused_app_tree.return_value = tree
+
+        g.return_to_center(phone, g.GAME)
+
+        phone.focused_app_tree.assert_called_once_with(g.GAME)
+        phone.input.assert_called_once_with(g.GAME, "tap", 140, 440)
+        phone.log.assert_called_once_with("game_update_dismissed", activity=g.GAME, control="取消")
 
     @patch("gcenter.time.sleep")
     def test_restore_game_requires_center_directly_below_game_in_same_task(self, _sleep):

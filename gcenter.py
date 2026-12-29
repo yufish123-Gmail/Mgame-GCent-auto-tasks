@@ -221,6 +221,48 @@ class Phone:
                 time.sleep(.5)
         raise RuntimeError(f"尝试 {attempts} 次后仍未读取完整界面树 ({reason})")
 
+    def focused_app_tree(self, activity):
+        raw = self.call("exec-out", "uiautomator", "dump", "--windows", "/dev/tty")
+        start, end = raw.find("<?xml"), raw.rfind("</displays>")
+        if not 0 <= start < end:
+            raise RuntimeError("多窗口采集未返回完整界面树")
+        root = ET.fromstring(raw[start:end+len("</displays>")])
+        matches = []
+        for window in root.findall("./display[@id='0']/window"):
+            if (window.get("type"), window.get("active"), window.get("focused")) != (
+                    "TYPE_APPLICATION", "true", "true"):
+                continue
+            tree = window.find("hierarchy")
+            if tree is None or tree.find(f"node[@package='{PKG}']") is None:
+                continue
+            if activity == CENTER and not any(
+                    label(node) == "玩游戏" and node.get("package") == PKG and center_of(box(node))
+                    for node in tree.iter("node")):
+                continue
+            matches.append(tree)
+        if len(matches) != 1 or self.activity() != (PKG, activity):
+            raise RuntimeError("多窗口采集未能确认唯一的美团前台窗口")
+        return matches[0]
+
+    def center_tree(self):
+        if getattr(self, "_center_windows", False):
+            try:
+                return self.focused_app_tree(CENTER)
+            except VerificationRequired:
+                raise
+            except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+                self._center_windows = False
+        try:
+            return self.tree()
+        except RuntimeError as exc:
+            if "null root node returned" not in str(exc):
+                raise
+        tree = self.focused_app_tree(CENTER)
+        self._center_windows = True
+        if self.log:
+            self.log("center_tree_windows_fallback")
+        return tree
+
     def screenshot(self):
         return self._run_adb("exec-out", "screencap", "-p", timeout=12)
 
@@ -230,7 +272,7 @@ class Phone:
         for attempt in range(4):
             if self.activity() != (PKG, CENTER):
                 raise RuntimeError("请打开美团游戏中心首页")
-            tree = self.tree()
+            tree = self.center_tree()
             labels = {label(node) for node in tree.iter() if center_of(box(node))}
             compact_labels = {re.sub(r"\s+", "", value) for value in labels}
             shortcut_hint = ("已尝试添加到桌面" in compact_labels
@@ -263,6 +305,10 @@ class Phone:
             try:
                 return Page(tree)
             except RuntimeError:
+                # The focused window can omit regions while loading or dismissing a sheet.
+                if getattr(self, "_center_windows", False) and self.log:
+                    self.log("center_tree_windows_incomplete")
+                self._center_windows = False
                 if attempt == 3:
                     raise
                 time.sleep(.8)
@@ -443,8 +489,15 @@ def return_to_center(phone, act):
                 continue
         try:
             tree = phone.tree(compressed=True)
-        except (RuntimeError, subprocess.TimeoutExpired):
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
             tree = None
+            if "null root node returned" in str(exc) and phone.activity() == current:
+                try:
+                    tree = phone.focused_app_tree(act)
+                except VerificationRequired:
+                    raise
+                except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+                    pass
         nodes = list(tree.iter()) if tree is not None else []
         labels = {label(n) for n in nodes if n.get("package") == PKG and center_of(box(n))}
         restart_prompt = any(re.fullmatch(r"新版本已经准备好[，,](?:是否重启(?:应用|游戏)[？?]|请重启应用(?:后继续[~～]?)?)", s)
@@ -567,12 +620,20 @@ def close_interstitial(phone, current, log=None):
                 time.sleep(.7)
             continue
         point = card_close = None
+        tree = None
         try:
             tree = phone.tree(compressed=True, attempts=1)
-        except (RuntimeError, subprocess.TimeoutExpired):
-            if "InterstitialView_" in activity and phone.activity() == current:
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            if "null root node returned" in str(exc) and phone.activity() == current:
+                try:
+                    tree = phone.focused_app_tree(activity)
+                except VerificationRequired:
+                    raise
+                except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+                    pass
+            if tree is None and "InterstitialView_" in activity and phone.activity() == current:
                 point = visual_button(phone, "interstitial_close.png", (285, 130, 385, 330))
-        else:
+        if tree is not None:
             close = [n for n in tree.iter() if n.get("package") == PKG and
                      (label(n) in ("关闭", "跳过") or n.get("resource-id") == "close_btn")]
             if len(close) == 1 and (close[0].get("resource-id", "").endswith("/tobid_interstitial_skip_text")
