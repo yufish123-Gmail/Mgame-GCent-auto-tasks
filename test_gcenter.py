@@ -181,6 +181,36 @@ class GameCenterTests(unittest.TestCase):
         phone.tree.assert_not_called()
 
     @patch("gcenter.time.sleep")
+    def test_center_retries_unready_window_then_dismisses_native_prompt(self, _sleep):
+        phone = object.__new__(g.Phone)
+        phone.activity = Mock(return_value=(g.PKG, g.CENTER))
+        phone.log = Mock()
+        phone.input = Mock()
+        prompt = ET.Element("hierarchy")
+        node(prompt, "玩游戏")
+        node(prompt, "桌面入口提示")
+        node(prompt, "立即领")
+        node(prompt, "不需要", bounds="[112,2073][530,2191]")
+        unavailable = g.FocusedWindowUnavailable("尚未获得焦点")
+        phone.center_tree = Mock(side_effect=[unavailable, prompt, home_tree()])
+
+        self.assertIsInstance(phone.page(), g.Page)
+        phone.log.assert_any_call("center_tree_window_retry", attempt=1, reason="尚未获得焦点")
+        phone.input.assert_called_once_with(g.CENTER, "tap", 321, 2132)
+
+    @patch("gcenter.time.sleep")
+    def test_center_does_not_retry_unready_window_after_foreground_change(self, _sleep):
+        phone = object.__new__(g.Phone)
+        phone.activity = Mock(side_effect=[(g.PKG, g.CENTER), (g.PKG, g.MAIN)])
+        phone.log = Mock()
+        phone.input = Mock()
+        phone.center_tree = Mock(side_effect=g.FocusedWindowUnavailable("前台已变化"))
+        with self.assertRaises(g.FocusedWindowUnavailable):
+            phone.page()
+        phone.center_tree.assert_called_once()
+        phone.input.assert_not_called()
+
+    @patch("gcenter.time.sleep")
     def test_late_badge_recheck_shares_one_fresh_page_and_keeps_ambiguous_names(self, _sleep):
         def page(names):
             return SimpleNamespace(cards={"recommend": [SimpleNamespace(name=name, coins=coins) for name, coins in names]})

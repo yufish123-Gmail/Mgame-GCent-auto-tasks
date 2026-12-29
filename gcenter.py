@@ -66,6 +66,10 @@ class VerificationRequired(RuntimeError):
     pass
 
 
+class FocusedWindowUnavailable(RuntimeError):
+    pass
+
+
 class AdbDeviceUnavailable(ConnectionError):
     pass
 
@@ -225,7 +229,7 @@ class Phone:
         raw = self.call("exec-out", "uiautomator", "dump", "--windows", "/dev/tty")
         start, end = raw.find("<?xml"), raw.rfind("</displays>")
         if not 0 <= start < end:
-            raise RuntimeError("多窗口采集未返回完整界面树")
+            raise FocusedWindowUnavailable("多窗口采集未返回完整界面树")
         root = ET.fromstring(raw[start:end+len("</displays>")])
         matches = []
         for window in root.findall("./display[@id='0']/window"):
@@ -241,7 +245,7 @@ class Phone:
                 continue
             matches.append(tree)
         if len(matches) != 1 or self.activity() != (PKG, activity):
-            raise RuntimeError("多窗口采集未能确认唯一的美团前台窗口")
+            raise FocusedWindowUnavailable("多窗口采集未能确认唯一的美团前台窗口")
         return matches[0]
 
     def center_tree(self):
@@ -272,7 +276,15 @@ class Phone:
         for attempt in range(4):
             if self.activity() != (PKG, CENTER):
                 raise RuntimeError("请打开美团游戏中心首页")
-            tree = self.center_tree()
+            try:
+                tree = self.center_tree()
+            except FocusedWindowUnavailable as exc:
+                if attempt == 3 or self.activity() != (PKG, CENTER):
+                    raise
+                if self.log:
+                    self.log("center_tree_window_retry", attempt=attempt + 1, reason=str(exc))
+                time.sleep(.8)
+                continue
             labels = {label(node) for node in tree.iter() if center_of(box(node))}
             compact_labels = {re.sub(r"\s+", "", value) for value in labels}
             shortcut_hint = ("已尝试添加到桌面" in compact_labels
