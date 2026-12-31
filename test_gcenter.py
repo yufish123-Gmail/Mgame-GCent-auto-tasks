@@ -611,6 +611,21 @@ class GameCenterTests(unittest.TestCase):
         phone.focused_app_tree.assert_called_once_with(ad[1])
         phone.input.assert_called_once_with(ad[1], "tap", 857, 537)
 
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.visual_button", side_effect=[None, None, (932, 368)])
+    def test_sigmob_uses_visible_card_x_after_existing_close_checks(self, visual, _sleep):
+        ad = g.PKG, g.SIGMOB_TRANSPARENT
+        phone = Mock()
+        phone.activity.side_effect = [ad, ad, (g.PKG, g.GAME)]
+        phone.tree.return_value = ET.Element("hierarchy")
+        log = Mock()
+
+        self.assertTrue(g.close_interstitial(phone, ad, log))
+        visual.assert_called_with(phone, "sigmob_card_x.png", (356, 127, 396, 169),
+                                  phone.screenshot.return_value, binary=True, threshold=.89)
+        phone.input.assert_called_once_with(ad[1], "tap", 932, 368)
+        log.assert_called_once_with("ad_card_close_tapped", activity=ad[1])
+
     def test_ad_time_is_excluded_from_foreground_timer(self):
         clock = Mock()
         elapsed = [0]
@@ -1441,6 +1456,22 @@ class GameCenterTests(unittest.TestCase):
         remaining, _ = g.recheck_pending(phone, pending, Mock())
         self.assertEqual(remaining, pending)
         self.assertEqual(phone.input.call_count, 2)
+
+    @patch("gcenter.time.sleep")
+    @patch("gcenter.refresh_center")
+    def test_focused_hot_recheck_logs_card_confirmed_in_both_reads(self, refresh, _sleep):
+        page = g.Page(home_tree())
+        card = page.cards["hot"][0]
+        card.coins = 0
+        phone = Mock(width=1080, height=2400)
+        phone.page.return_value = page
+        refresh.return_value = page
+        log = Mock()
+
+        remaining, _ = g.recheck_pending(phone, {("hot", card.name)}, log)
+        self.assertFalse(remaining)
+        log.assert_any_call("confirmed", section="hot", game=card.name,
+                            evidence="later_badge_removed", badge_removed=True)
 
 
 if __name__ == "__main__":

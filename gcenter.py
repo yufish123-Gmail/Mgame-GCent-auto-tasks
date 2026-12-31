@@ -666,6 +666,9 @@ def close_interstitial(phone, current, log=None):
             if point is None:
                 point = visual_button(phone, "sigmob_gift_close.png", (359, 147, 394, 183), raw)
                 card_close = point
+            if point is None:
+                point = card_close = visual_button(phone, "sigmob_card_x.png", (356, 127, 396, 169),
+                                                   raw, binary=True, threshold=.89)
         if point is not None:
             try:
                 phone.input(activity, "tap", *point)
@@ -1071,7 +1074,11 @@ def recheck_pending(phone, pending, log):
                 if candidates:
                     time.sleep(.6)
                     page = phone.page()
-                    names.difference_update(candidates & badge_free_names(page, key))
+                    cleared = candidates & badge_free_names(page, key)
+                    names.difference_update(cleared)
+                    for name in sorted(cleared):
+                        log("confirmed", section=key, game=name,
+                            evidence="later_badge_removed", badge_removed=True)
                     still_marked.update(c.name for c in page.cards[key] if c.coins)
                 if not names or still_marked:
                     break
